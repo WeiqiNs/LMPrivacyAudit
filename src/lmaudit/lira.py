@@ -67,7 +67,10 @@ def lira_scores(pool: LiraPool, target: int, *, online: bool) -> np.ndarray:
     return norm.logcdf(x, fit.mu_out, fit.sigma_out)
 
 
-def lira_roc(pool: LiraPool, target: int, *, online: bool) -> Roc:
+def lira_roc(pool: LiraPool, target: int, *, online: bool, documents: np.ndarray | None = None) -> Roc:
+    """`documents` gives each pool example's document, so the bootstrap resamples documents."""
     scores = lira_scores(pool, target, online=online)
     member = pool.inclusion[target]
-    return roc(scores[member], scores[~member])
+    if documents is None:
+        return roc(scores[member], scores[~member])
+    return roc(scores[member], scores[~member], groups_in=documents[member], groups_out=documents[~member])

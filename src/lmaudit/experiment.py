@@ -130,7 +130,12 @@ def audit_run(ctx: Context, epsilon: float | None, out: Path, *, bug: Bug | None
     white_box = None
     if grads is not None and trained.canary_scores is not None:
         white_box = exp.audit.bound(trained.canary_scores, grads.included, delta=cfg.delta)
-    mia = roc(score(model, corpus.members).numpy(), score(model, corpus.non_members).numpy())
+    mia = roc(
+        score(model, corpus.members).numpy(),
+        score(model, corpus.non_members).numpy(),
+        groups_in=corpus.member_doc,
+        groups_out=corpus.non_member_doc,
+    )
     result = AuditResult(
         claimed_epsilon=math.inf if epsilon is None else epsilon,
         epsilon_prv=trained.record.epsilon_prv,
@@ -186,11 +191,12 @@ def lira_run(ctx: Context, epsilon: float | None, k: int, out: Path) -> LiraResu
     pool = torch.cat([ctx.corpus.members, ctx.corpus.non_members])
     lira = train_lira_pool(k, replace(ctx.exp.train, epsilon=epsilon), pool, out)
     np.savez(out / "pool.npz", inclusion=lira.inclusion, scores=lira.scores)
+    documents = np.concatenate([ctx.corpus.member_doc, ctx.corpus.non_member_doc])
     result = LiraResult(
         claimed_epsilon=math.inf if epsilon is None else epsilon,
         models=k,
-        online=summarise(lira_roc(lira, 0, online=True)),
-        offline=summarise(lira_roc(lira, 0, online=False)),
+        online=summarise(lira_roc(lira, 0, online=True, documents=documents)),
+        offline=summarise(lira_roc(lira, 0, online=False, documents=documents)),
     )
     write_json(out / "result.json", result)
     return result

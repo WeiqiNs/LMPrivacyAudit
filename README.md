@@ -62,36 +62,41 @@ uv run python scripts/plots.py runs/pythia --out figures
 Every run is seeded and writes JSON under `--out`; `scripts/plots.py` reads only those files. The figures are:
 the empirical epsilon against the accountant's epsilon with the line y = x (`hero.png`), log-log ROC curves
 (`roc.png`), perplexity against epsilon (`perplexity.png`), and exposure against the repeat count (`exposure.png`).
-TPR at 0.1% FPR is reported only with at least 10,000 non-members, and every rate carries a bootstrap CI.
+TPR at 0.1% FPR is reported only with at least 10,000 non-members, and every rate carries a 95% bootstrap CI that
+resamples whole documents: membership is assigned per document and chunks of one document are correlated.
 
 ## Results
 
-Pythia-160M, LoRA rank 16, BBC News June 2024, 1,000 canaries, δ = 1e-5, one seed, on one RTX 5080 (the full
-command above took about 37 minutes). The epsilon bounds are 95% lower bounds from the one-run audit.
+Pythia-160M, LoRA rank 16, BBC News June 2024, 1,000 input and 1,000 gradient canaries, δ = 1e-5, one seed, on one
+RTX 5080 (the full command above took about 37 minutes). The epsilon bounds are 95% lower bounds from the one-run
+audit; the AUC intervals are 95% document-level bootstrap intervals.
 
 ![Empirical against accountant epsilon](figures/hero.png)
 
 | run | accountant ε (PRV) | black-box ε ≥ | white-box ε ≥ | MIA AUC [95% CI] | perplexity |
 |---|---|---|---|---|---|
-| no DP | ∞ | 1.71 | – | 0.882 [0.874, 0.889] | 29.0 |
-| DP | 7.99 | 0.00 | 0.08 | 0.528 [0.516, 0.539] | 36.7 |
-| DP | 4.00 | 0.00 | 0.00 | 0.527 [0.515, 0.538] | 37.1 |
-| DP | 1.99 | 0.00 | 0.00 | 0.527 [0.515, 0.539] | 37.5 |
-| DP | 0.99 | 0.00 | 0.00 | 0.525 [0.513, 0.537] | 37.9 |
-| bug: no clipping | 0.99 | 0.00 | **2.48** | 0.573 [0.561, 0.584] | 34.2 |
-| bug: noise 10× too small | 0.99 | 0.00 | **2.57** | 0.580 [0.568, 0.592] | 34.1 |
-| bug: noise scaled by realised batch | 0.99 | 0.08 | **3.21** | 0.655 [0.644, 0.666] | 32.5 |
-| bug: fixed batches accounted as Poisson | 0.99 | 0.00 | 0.00 | 0.523 [0.511, 0.535] | 37.9 |
+| no DP | ∞ | 1.71 | – | 0.882 [0.864, 0.899] | 29.0 |
+| DP | 7.99 | 0.00 | 0.30 | 0.527 [0.510, 0.544] | 37.5 |
+| DP | 3.99 | 0.00 | 0.20 | 0.524 [0.506, 0.541] | 37.8 |
+| DP | 2.00 | 0.00 | 0.08 | 0.523 [0.506, 0.539] | 38.3 |
+| DP | 0.99 | 0.00 | 0.04 | 0.524 [0.507, 0.540] | 38.8 |
+| bug: no clipping | 0.99 | 0.00 | **2.12** | 0.570 [0.549, 0.589] | 34.7 |
+| bug: noise 10× too small | 0.99 | 0.00 | **2.18** | 0.581 [0.560, 0.602] | 34.5 |
+| bug: noise scaled by realised batch | 0.99 | 0.10 | **2.90** | 0.643 [0.624, 0.665] | 33.1 |
+| bug: fixed batches accounted as Poisson | 0.99 | 0.00 | 0.08 | 0.523 [0.506, 0.539] | 38.8 |
 
-- **The white-box audit catches three of the four planted bugs**: each claims ε ≈ 1, and the audit proves ε ≥ 2.5
-  to 3.2 at 95% confidence. Correct runs stay well below the line.
+- **The white-box audit catches three of the four planted bugs**: each claims ε ≈ 1, and the audit proves ε ≥ 2.1
+  to 2.9 at 95% confidence. Correct runs stay well below the line (at most 0.30 at a claimed 8).
 - **The black-box audit is loose**, as expected: it detects leakage without DP (ε ≥ 1.71) but not the bugs, even
-  where the membership-inference AUC visibly rises (0.66 for mis-scaled noise).
-- **DP removes most measurable leakage at every ε tried**: AUC falls from 0.88 to about 0.53, at a perplexity cost
-  of 29.0 to 36.7–37.9. The curves for ε = 1 to 8 are nearly indistinguishable at this scale.
+  where the membership-inference AUC visibly rises (0.64 for mis-scaled noise).
+- **DP removes most measurable leakage at every ε tried**: AUC falls from 0.88 to about 0.52, at a perplexity cost
+  of 29.0 to 37.5–38.8. The curves for ε = 1 to 8 are nearly indistinguishable at this scale.
+- **A small offset remains under DP**: AUC ≈ 0.524 at every ε, and the document-level intervals still exclude 0.5.
+  It does not move with ε (or with the fixed-batch bug), so it does not behave like leakage that DP controls; one
+  fixed member/non-member split of the documents is the likelier cause. Several splits would settle it.
 - **The fixed-batch bug is not detected.** The summed-gradient statistic sees the same signal under shuffling as
   under Poisson sampling; catching it needs a dedicated audit (Chua et al. 2024).
-- LiRA with 8 models: at ε = ∞, AUC 0.945 (offline, TPR@1% FPR 0.27 [0.22, 0.34]) and 0.947 (online, TPR@1% FPR
+- LiRA with 8 models: at ε = ∞, AUC 0.945 (offline, TPR@1% FPR 0.27 [0.22, 0.35]) and 0.947 (online, TPR@1% FPR
   0.06 [0.00, 0.21]; with about 4 in and 4 out models per example, the online fit is noisy). At ε = 8, AUC 0.49 to
   0.54.
 - Exposure of a secret inserted r times without DP: 5.1 bits at r = 1, and the 13.3-bit maximum (rank 1 of 10,000

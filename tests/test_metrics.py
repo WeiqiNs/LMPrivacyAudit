@@ -30,3 +30,18 @@ def test_roc_counts_ties_as_half():
     curve = roc(np.array([1.0, 2.0]), np.array([1.0, 0.0]))
     # Pairs: (1,1) tie -> 0.5, (1,0) win, (2,1) win, (2,0) win -> 3.5 / 4.
     assert math.isclose(curve.auc, 0.875)
+
+
+def test_document_bootstrap_widens_the_interval_for_clustered_scores():
+    # 60 member and 60 non-member documents of 20 identical chunks each: the data hold 120 independent draws,
+    # not 2400, so a chunk-level bootstrap understates the spread by about sqrt(20).
+    rng = np.random.default_rng(0)
+    scores_in = np.repeat(rng.normal(0.5, 1.0, 60), 20)
+    scores_out = np.repeat(rng.normal(0.0, 1.0, 60), 20)
+    docs_in, docs_out = np.repeat(np.arange(60), 20), np.repeat(np.arange(60, 120), 20)
+    chunk = roc(scores_in, scores_out).auc_ci()
+    document = roc(scores_in, scores_out, groups_in=docs_in, groups_out=docs_out).auc_ci()
+    assert document.point == chunk.point
+    assert (document.high - document.low) > 3 * (chunk.high - chunk.low)
+    # The width of a 60-vs-60 AUC interval is about 0.2; chunk resampling gives about 0.045.
+    assert 0.12 < document.high - document.low < 0.3
