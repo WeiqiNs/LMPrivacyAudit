@@ -1,0 +1,68 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lmaudit"
+version = "0.1.0"
+description = "Privacy auditing of DP-SGD LoRA fine-tuning for small language models."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "datasets>=5.2.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "opacus>=1.6.0",
+    "peft>=0.22.0",
+    "scipy>=1.18.1",
+    "torch>=2.11.0",
+    "transformers>=5.24.1",
+]
+
+[project.scripts]
+lmaudit = "lmaudit.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.0",
+    "basedpyright>=1.39.0",
+    "ruff>=0.15.0",
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs a CUDA GPU and downloads Pythia-160M (deselect with -m 'not gpu')"]
+addopts = "-m 'not gpu'"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "I",   # import sorting (isort)
+    "UP",  # pyupgrade — modern typing/syntax
+    "B",   # flake8-bugbear — likely-bug patterns
+]
+ignore = [
+    "E501",   # line length is handled by `ruff format`
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["lmaudit*"]
+
+[tool.setuptools.package-data]
+lmaudit = ["py.typed"]

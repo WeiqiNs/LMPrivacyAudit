@@ -1,0 +1,35 @@
+{
+  "include": ["src/lmaudit", "tests", "scripts"],
+  "exclude": ["**/__pycache__", ".venv"],
+  "venvPath": ".",
+  "venv": ".venv",
+  "typeCheckingMode": "recommended",
+  "pythonVersion": "3.12",
+  "reportImplicitOverride": "error",
+  "reportUnnecessaryTypeIgnoreComment": "warning",
+
+  // torch, transformers and peft annotate many members as partially unknown or Any (Tensor.split,
+  // torch.manual_seed, model outputs), so the unknown/Any rules would flag library holes rather than ours.
+  "reportUnknownMemberType": false,
+  "reportUnknownVariableType": false,
+  "reportUnknownArgumentType": false,
+  "reportUnknownParameterType": false,
+  "reportUnknownLambdaType": false,
+  "reportAny": false,
+
+  // Tests build loosely typed fixtures and stubs, so they skip private-usage and the dynamic-typing rules;
+  // the library checks both.
+  "executionEnvironments": [
+    {
+      "root": "tests",
+      "reportPrivateUsage": false,
+      "reportExplicitAny": false,
+      "reportMissingParameterType": false,
+      "reportMissingTypeStubs": false,
+      "reportUnannotatedClassAttribute": false,
+      "reportUnusedCallResult": false
+    },
+    { "root": "src" },
+    { "root": "scripts" }
+  ]
+}

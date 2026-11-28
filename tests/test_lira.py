@@ -1,0 +1,43 @@
+import numpy as np
+import torch
+
+from lmaudit.lira import LiraPool, fit_gaussians, lira_roc, train_lira_pool
+from lmaudit.metrics import roc
+from lmaudit.train import TINY_MODEL, TrainConfig
+
+
+def synthetic_pool(shift: float, k: int = 16, n: int = 4000) -> LiraPool:
+    # Per-example difficulty dominates the score, so only a per-example fit can see the small membership shift.
+    rng = np.random.default_rng(0)
+    difficulty = rng.normal(0, 3.0, n)
+    inclusion = np.stack([rng.permutation(n) < n // 2 for _ in range(k)])
+    scores = difficulty + shift * inclusion + rng.normal(0, 0.2, (k, n))
+    return LiraPool(inclusion=inclusion, scores=scores)
+
+
+def test_gaussian_fit_recovers_the_planted_shift_and_lira_beats_a_global_threshold():
+    pool = synthetic_pool(shift=0.5)
+    fit = fit_gaussians(pool, target=0)
+    assert abs(np.mean(fit.mu_in - fit.mu_out) - 0.5) < 0.02
+    assert abs(fit.sigma_in - 0.2) < 0.03 and abs(fit.sigma_out - 0.2) < 0.03
+
+    online, offline = lira_roc(pool, 0, online=True), lira_roc(pool, 0, online=False)
+    member = pool.inclusion[0]
+    assert online.auc > 0.9 and offline.auc > 0.85
+    assert online.tpr_at(0.01) > 0.3
+    # The raw score with one threshold is near chance: difficulty swamps the shift.
+    assert roc(pool.scores[0][member], pool.scores[0][~member]).auc < 0.6
+
+
+def test_without_a_shift_lira_is_at_chance():
+    assert abs(lira_roc(synthetic_pool(shift=0.0), 0, online=True).auc - 0.5) < 0.05
+
+
+def test_pool_trains_each_model_on_half_the_examples(tmp_path):
+    pool_chunks = torch.randint(0, 1000, (16, 12), generator=torch.Generator().manual_seed(0))
+    cfg = TrainConfig(model_name=TINY_MODEL, lora_rank=4, lora_alpha=8, device="cpu", epochs=1, batch_size=4)
+    pool = train_lira_pool(3, cfg, pool_chunks, tmp_path)
+    assert pool.inclusion.shape == pool.scores.shape == (3, 16)
+    assert (pool.inclusion.sum(1) == 8).all()
+    assert not (pool.inclusion[0] == pool.inclusion[1]).all()
+    assert len({tuple(row) for row in pool.scores.round(6)}) == 3

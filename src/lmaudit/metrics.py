@@ -1,0 +1,77 @@
+"""ROC curves for membership scores (higher score = more likely a member), with bootstrap confidence intervals."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.stats import rankdata  # pyright: ignore[reportMissingTypeStubs]  scipy ships no stubs
+
+
+@dataclass(frozen=True, slots=True)
+class Interval:
+    point: float
+    low: float
+    high: float
+
+
+@dataclass(frozen=True, slots=True)
+class Roc:
+    scores_in: np.ndarray
+    scores_out: np.ndarray
+    fpr: np.ndarray
+    tpr: np.ndarray
+    n_boot: int = 1000
+    level: float = 0.95
+    seed: int = 0
+
+    @property
+    def auc(self) -> float:
+        return _auc(self.scores_in, self.scores_out)
+
+    def tpr_at(self, fpr: float) -> float:
+        return _tpr_at(self.scores_in, self.scores_out, fpr)
+
+    def auc_ci(self) -> Interval:
+        return self._bootstrap(_auc)
+
+    def tpr_at_ci(self, fpr: float) -> Interval:
+        return self._bootstrap(lambda a, b: _tpr_at(a, b, fpr))
+
+    def _bootstrap(self, stat: Callable[[np.ndarray, np.ndarray], float]) -> Interval:
+        """Percentile bootstrap, resampling members and non-members separately."""
+        rng = np.random.default_rng(self.seed)
+        draws = [
+            stat(rng.choice(self.scores_in, self.scores_in.size), rng.choice(self.scores_out, self.scores_out.size))
+            for _ in range(self.n_boot)
+        ]
+        tail = (1 - self.level) / 2 * 100
+        low, high = np.percentile(draws, [tail, 100 - tail])
+        return Interval(stat(self.scores_in, self.scores_out), float(low), float(high))
+
+
+def roc(scores_in: np.ndarray, scores_out: np.ndarray) -> Roc:
+    scores_in = np.asarray(scores_in, dtype=np.float64)
+    scores_out = np.asarray(scores_out, dtype=np.float64)
+    thresholds = np.unique(np.concatenate([scores_in, scores_out]))
+    # Counts of scores >= each ascending threshold, reversed so the curve runs from (0, 0) to (1, 1).
+    tp = scores_in.size - np.searchsorted(np.sort(scores_in), thresholds, side="left")
+    fp = scores_out.size - np.searchsorted(np.sort(scores_out), thresholds, side="left")
+    tpr = np.concatenate([[0.0], tp[::-1] / scores_in.size])
+    fpr = np.concatenate([[0.0], fp[::-1] / scores_out.size])
+    return Roc(scores_in, scores_out, fpr, tpr)
+
+
+def _auc(scores_in: np.ndarray, scores_out: np.ndarray) -> float:
+    """P[score_in > score_out] + P[tie] / 2, via ranks (Mann-Whitney U)."""
+    ranks = rankdata(np.concatenate([scores_in, scores_out]))
+    n_in, n_out = scores_in.size, scores_out.size
+    return float((ranks[:n_in].sum() - n_in * (n_in + 1) / 2) / (n_in * n_out))
+
+
+def _tpr_at(scores_in: np.ndarray, scores_out: np.ndarray, fpr: float) -> float:
+    """Largest TPR at a threshold whose FPR is at most `fpr` (a threshold strictly above that many non-members)."""
+    allowed = int(np.floor(fpr * scores_out.size))
+    out_desc = np.sort(scores_out)[::-1]
+    if allowed >= out_desc.size:
+        return 1.0
+    return float((scores_in > out_desc[allowed]).mean())
