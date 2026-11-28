@@ -16,7 +16,7 @@ covers one training run with fixed hyperparameters.
 |---|---|---|
 | Membership inference (`attacks.py`) | the final model's token log-probs, and the base model | scores each chunk by loss, by loss minus the base model's loss (reference attack), or by Min-K% prob |
 | LiRA (`lira.py`) | the final model, plus K - 1 shadow models trained on random halves of the same pool | fits per-example in/out Gaussians of the score and takes a likelihood ratio |
-| Black-box audit (`audit.py`) | the final model and the base model | scores random-token input canaries with the reference attack |
+| Black-box audit (`audit.py`) | the final model and the base model | scores real-text input canaries (one chunk from each of m held-out documents) with the reference attack |
 | White-box audit (`train._train_dp`) | every privatised gradient that DP-SGD releases, i.e. the threat model the accountant covers | scores each Dirac gradient canary by the sum over steps of the released gradient at its coordinate |
 
 The white-box adversary is the strongest the DP-SGD guarantee allows: the accountant composes over all steps, so

@@ -1,3 +1,5 @@
+import pytest
+
 from lmaudit.data import CorpusConfig, build_corpus
 
 
@@ -25,3 +27,18 @@ def test_split_is_by_document_and_keeps_every_full_chunk():
     # The split is a function of the seed.
     other = build_corpus(docs, word_tokenizer, CorpusConfig(chunk_len=4, seed=4))
     assert docs_of(other.members) != member_docs
+
+
+def test_canaries_are_one_full_chunk_from_each_of_their_own_documents():
+    docs = [" ".join(str(d * 1000 + i) for i in range(d)) for d in range(40)]
+    corpus = build_corpus(docs, word_tokenizer, CorpusConfig(chunk_len=4, canary_docs=10, seed=3))
+    canary_docs = [int(c[0]) // 1000 for c in corpus.canaries]
+    assert corpus.canaries.shape == (10, 4)
+    assert len(set(canary_docs)) == 10 and min(canary_docs) >= 4  # distinct documents, each holding a full chunk
+    for chunk in corpus.canaries:
+        assert chunk.tolist() == list(range(int(chunk[0]), int(chunk[0]) + 4))
+    others = set(corpus.member_doc.tolist()) | set(corpus.non_member_doc.tolist())
+    assert others.isdisjoint(canary_docs)
+    assert others | set(canary_docs) == set(range(4, 40))
+    with pytest.raises(ValueError, match="hold a full chunk"):
+        _ = build_corpus(docs, word_tokenizer, CorpusConfig(chunk_len=4, canary_docs=37))

@@ -26,12 +26,6 @@ def make_canaries(m: int, seed: int) -> Canaries:
     return Canaries(included=np.random.default_rng(seed).random(m) < 0.5, seed=seed)
 
 
-def input_canary_tokens(canaries: Canaries, *, vocab_size: int, length: int) -> torch.Tensor:
-    """Uniformly random token sequences, shape (m, length): text no other record resembles."""
-    gen = torch.Generator().manual_seed(canaries.seed + 1)
-    return torch.randint(0, vocab_size, (canaries.m, length), generator=gen)
-
-
 @dataclass(frozen=True, slots=True)
 class GradientCanaries:
     """Dirac gradient canaries: canary i is the per-sample gradient `magnitude * e_coords[i]`."""

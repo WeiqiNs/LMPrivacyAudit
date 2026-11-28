@@ -3,6 +3,9 @@
 The split is drawn over documents, never over chunks: chunks of one document share topic, names and style, so a
 chunk-level split would let an attack win by recognising a document rather than a training record, and a
 time- or source-based split would let it win by recognising the distribution shift (Duan et al. 2024).
+
+Audit canaries come from a third group of documents, one chunk each: real text like the members, so the model
+memorises them as it does members, and from documents no member or non-member shares.
 """
 
 from collections.abc import Sequence
@@ -40,6 +43,7 @@ class CorpusConfig:
     chunk_len: int = 128
     max_docs: int = 400
     member_fraction: float = 0.5
+    canary_docs: int = 0
     seed: int = 0
 
 
@@ -55,6 +59,7 @@ class Corpus:
     non_members: torch.Tensor
     member_doc: np.ndarray
     non_member_doc: np.ndarray
+    canaries: torch.Tensor  # (canary_docs, chunk_len): one chunk from each canary document
 
 
 def fetch_documents(source: Source, *, max_docs: int, seed: int) -> list[str]:
@@ -75,13 +80,23 @@ def fetch_documents(source: Source, *, max_docs: int, seed: int) -> list[str]:
 
 def build_corpus(documents: Sequence[str], tokenizer: Tokenizer, cfg: CorpusConfig) -> Corpus:
     rng = np.random.default_rng(cfg.seed)
-    is_member = rng.permutation(len(documents)) < round(cfg.member_fraction * len(documents))
     chunks: list[list[list[int]]] = [_chunk(tokenizer(doc)["input_ids"], cfg.chunk_len) for doc in documents]
+    usable = np.flatnonzero([len(doc) > 0 for doc in chunks])
+    if usable.size < cfg.canary_docs:
+        raise ValueError(f"{cfg.canary_docs} canary documents requested, only {usable.size} hold a full chunk")
+    is_canary = np.zeros(len(documents), dtype=bool)
+    is_canary[rng.permutation(usable)[: cfg.canary_docs]] = True
+    rest = np.flatnonzero(~is_canary)
+    is_member = np.zeros(len(documents), dtype=bool)
+    is_member[rest[rng.permutation(rest.size) < round(cfg.member_fraction * rest.size)]] = True
+    is_non_member = ~is_canary & ~is_member
+    canary_rows = [chunks[d][rng.integers(len(chunks[d]))] for d in np.flatnonzero(is_canary)]
     return Corpus(
         members=_stack(chunks, is_member, cfg.chunk_len),
-        non_members=_stack(chunks, ~is_member, cfg.chunk_len),
+        non_members=_stack(chunks, is_non_member, cfg.chunk_len),
         member_doc=_doc_ids(chunks, is_member),
-        non_member_doc=_doc_ids(chunks, ~is_member),
+        non_member_doc=_doc_ids(chunks, is_non_member),
+        canaries=torch.tensor(canary_rows, dtype=torch.long).reshape(len(canary_rows), cfg.chunk_len),
     )
 
 

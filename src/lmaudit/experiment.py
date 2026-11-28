@@ -14,7 +14,7 @@ from transformers import AutoTokenizer
 from lmaudit.attacks import loss_score, reference_score
 from lmaudit.audit import AuditConfig
 from lmaudit.bugs import Bug, bug_name
-from lmaudit.canaries import gradient_canaries, input_canary_tokens, make_canaries
+from lmaudit.canaries import gradient_canaries, make_canaries
 from lmaudit.data import Corpus, CorpusConfig, SyntheticSource, load_corpus
 from lmaudit.lira import lira_roc, train_lira_pool
 from lmaudit.memorization import exposure, extract, make_secret_canary
@@ -34,10 +34,12 @@ class Experiment:
 def preset(name: Preset) -> Experiment:
     match name:
         case "pythia":
-            return Experiment(corpus=CorpusConfig(max_docs=2000))
+            return Experiment(corpus=CorpusConfig(max_docs=3000, canary_docs=1000))
         case "tiny":
             return Experiment(
-                corpus=CorpusConfig(source=SyntheticSource(n_docs=40, words_per_doc=100), chunk_len=32, max_docs=40),
+                corpus=CorpusConfig(
+                    source=SyntheticSource(n_docs=240, words_per_doc=100), chunk_len=32, max_docs=240, canary_docs=200
+                ),
                 train=TrainConfig(
                     model_name=TINY_MODEL,
                     lora_rank=4,
@@ -96,20 +98,21 @@ class Context:
     def __init__(self, exp: Experiment):
         self.exp: Experiment = exp
         tokenizer = AutoTokenizer.from_pretrained(exp.train.model_name)
-        self.vocab_size: int = len(tokenizer)
         self.corpus: Corpus = load_corpus(exp.corpus, tokenizer)
         self.base: nn.Module = load_base(exp.train)
         self.n_params: int = sum(p.numel() for p in lora_params(load_lora(exp.train)).values())
 
 
 def audit_run(ctx: Context, epsilon: float | None, out: Path, *, bug: Bug | None = None) -> AuditResult:
-    """One training run carrying both canary sets: input canaries for the black-box audit, gradient canaries for
-    the white-box one. Their coins are independent, so each audit's guarantee holds with the other's canaries
-    counted as ordinary records."""
+    """One training run carrying both canary sets: input canaries (real chunks from the corpus's canary documents)
+    for the black-box audit, gradient canaries for the white-box one. Their coins are independent, so each audit's
+    guarantee holds with the other's canaries counted as ordinary records."""
     exp, corpus = ctx.exp, ctx.corpus
+    if corpus.canaries.shape[0] != exp.audit.m:
+        raise ValueError(f"the audit needs {exp.audit.m} canaries, the corpus holds {corpus.canaries.shape[0]}")
     cfg = replace(exp.train, epsilon=epsilon, bug=bug)
     inputs = make_canaries(exp.audit.m, exp.audit.seed)
-    tokens = input_canary_tokens(inputs, vocab_size=ctx.vocab_size, length=exp.corpus.chunk_len)
+    tokens = corpus.canaries
     grads = None
     if epsilon is not None:
         grads = gradient_canaries(

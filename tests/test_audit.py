@@ -5,7 +5,7 @@ import pytest
 from scipy.stats import chisquare
 
 from lmaudit.audit import one_run_audit
-from lmaudit.canaries import gradient_canaries, input_canary_tokens, make_canaries
+from lmaudit.canaries import gradient_canaries, make_canaries
 
 
 def test_each_canary_is_included_by_an_independent_fair_coin():
@@ -19,12 +19,8 @@ def test_each_canary_is_included_by_an_independent_fair_coin():
     assert chisquare([within.sum(), (~within).sum()]).pvalue > 0.001
 
 
-def test_canary_material_is_fixed_by_the_seed_and_each_canary_is_distinct():
+def test_gradient_canaries_take_distinct_coordinates():
     canaries = make_canaries(1000, seed=7)
-    tokens = input_canary_tokens(canaries, vocab_size=50_000, length=32)
-    assert tokens.shape == (1000, 32)
-    assert len({tuple(t) for t in tokens.tolist()}) == 1000
-    assert (input_canary_tokens(make_canaries(1000, seed=7), vocab_size=50_000, length=32) == tokens).all()
     coords = gradient_canaries(canaries, n_params=5000, magnitude=1.0).coords
     assert coords.unique().numel() == 1000 and int(coords.max()) < 5000
     with pytest.raises(ValueError, match="Dirac canaries"):
