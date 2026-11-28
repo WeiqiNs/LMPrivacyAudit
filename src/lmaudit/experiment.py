@@ -121,7 +121,9 @@ def audit_run(ctx: Context, epsilon: float | None, out: Path, *, bug: Bug | None
             magnitude=exp.audit.gradient_magnitude * cfg.clip_norm,
         )
     train = torch.cat([corpus.members, tokens[torch.from_numpy(inputs.included)]])
-    trained = finetune(cfg, train, out, canaries=grads)
+    # Every canary counted, included or not: fixed before the coins, so q, the steps and the noise are too.
+    population = corpus.members.shape[0] + exp.audit.m + (0 if grads is None else grads.m)
+    trained = finetune(cfg, train, out, canaries=grads, population=population)
     score = reference_score(ctx.base)
     model = trained.model
     black_box = exp.audit.bound(score(model, tokens).numpy(), inputs.included, delta=cfg.delta)

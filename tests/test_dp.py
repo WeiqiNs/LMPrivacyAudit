@@ -1,5 +1,7 @@
+import itertools
 import math
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -8,8 +10,10 @@ from opacus import GradSampleModule
 from scipy.optimize import brentq
 from scipy.stats import binom, chisquare, norm
 
-from lmaudit.dp import Accountant, dp_sgd_step, per_sample_grads, poisson_batches
-from lmaudit.train import TINY_MODEL, TrainConfig, finetune, load_lora, lora_params
+from lmaudit.bugs import FixedBatchAccountedAsPoisson
+from lmaudit.canaries import gradient_canaries, make_canaries
+from lmaudit.dp import Accountant, DiracBatch, dp_sgd_step, per_sample_grads, poisson_batches
+from lmaudit.train import TINY_MODEL, TrainConfig, _batches, finetune, load_lora, lora_params
 
 CPU = TrainConfig(model_name=TINY_MODEL, lora_rank=4, lora_alpha=8, device="cpu", physical_batch_size=4)
 
@@ -165,3 +169,55 @@ def test_finetune_calibrates_noise_to_the_target_epsilon():
     assert abs(record.epsilon_prv - 2.0) < 0.05
     assert record.epsilon_rdp > record.epsilon_prv
     assert any(p.abs().sum() > 0 for name, p in lora_params(model).items() if "lora_B" in name)
+
+
+def test_gradient_canaries_join_after_clipping_and_before_noise_and_division(model):
+    params = lora_params(model)
+    n_params = sum(p.numel() for p in params.values())
+    coords = torch.tensor([3, 17, n_params - 1])
+    clip, magnitude, expected = 0.5, 5.0, 4.0
+    out = dp_sgd_step(
+        model,
+        params,
+        torch.empty(0, 12, dtype=torch.long),
+        clip_norm=clip,
+        noise_multiplier=0.0,
+        expected_batch_size=expected,
+        generator=torch.Generator(),
+        canaries=DiracBatch(coords=coords, magnitude=magnitude),
+    )
+    flat = torch.cat([g.flatten() for g in out.values()])
+    # Each canary is clipped from 5 to C = 0.5, then divided by qN = 4; nothing else moves.
+    torch.testing.assert_close(flat[coords], torch.full((3,), clip / expected))
+    assert flat.count_nonzero() == 3
+
+
+def test_the_audit_population_fixes_steps_and_noise_whatever_the_coins():
+    cfg = replace(CPU, epsilon=2.0, epochs=1, batch_size=8)
+    train = torch.randint(0, 1000, (24, 12), generator=torch.Generator().manual_seed(0))
+    n_params = sum(p.numel() for p in lora_params(load_lora(cfg)).values())
+    records = []
+    for seed in (0, 1):  # 16 canaries; the two seeds include different numbers of them
+        canaries = gradient_canaries(make_canaries(16, seed), n_params=n_params, magnitude=10.0)
+        with tempfile.TemporaryDirectory() as out:
+            records.append(finetune(cfg, train, Path(out), canaries=canaries, population=24 + 16).record)
+    assert (
+        len(
+            {
+                int(gradient_canaries(make_canaries(16, s), n_params=n_params, magnitude=1.0).included.sum())
+                for s in (0, 1)
+            }
+        )
+        == 2
+    )
+    assert records[0].steps == records[1].steps
+    assert records[0].noise_multiplier == records[1].noise_multiplier
+    assert records[0].sample_rate == 8 / 40
+
+
+def test_fixed_batches_cover_every_record_once_per_epoch():
+    cfg = replace(CPU, bug=FixedBatchAccountedAsPoisson())
+    batches = list(itertools.islice(_batches(20, 0.25, cfg, torch.Generator().manual_seed(0)), 8))
+    assert all(len(b) == 5 for b in batches)
+    for epoch in (batches[:4], batches[4:]):
+        assert sorted(torch.cat(epoch).tolist()) == list(range(20))

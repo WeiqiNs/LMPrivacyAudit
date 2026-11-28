@@ -31,7 +31,8 @@ expected to be lower.
 3. Insert each included input canary exactly once into the training set. Add each included gradient canary as one
    record: it is Poisson-sampled like any record, clipped like any per-sample gradient, and joins the sum before
    noise.
-4. Count every included canary in N, so the sampling rate is `batch_size / N`.
+4. Fix N before drawing the canary coins: members plus every canary, included or not. The sampling rate
+   `batch_size / N`, the step count and the noise then do not depend on the coins, as the audit theorem requires.
 5. Train once with the claimed epsilon.
 6. Score all m canaries, guess "in" for the `k_pos` highest and "out" for the `k_neg` lowest, and count correct
    guesses.

@@ -103,13 +103,20 @@ class Trained:
 
 
 def finetune(
-    cfg: TrainConfig, train: torch.Tensor, out_dir: Path, *, canaries: GradientCanaries | None = None
+    cfg: TrainConfig,
+    train: torch.Tensor,
+    out_dir: Path,
+    *,
+    canaries: GradientCanaries | None = None,
+    population: int | None = None,
 ) -> Trained:
     """Fine-tune LoRA adapters on `train` chunks; writes `out_dir/run.json`.
 
-    With `cfg.epsilon` set, trains with DP-SGD: Poisson sampling at rate `batch_size / N` for `epochs / q` steps,
-    the noise multiplier calibrated so the PRV accountant reports `cfg.epsilon` at `cfg.delta`. The privacy unit is
-    one record: a row of `train` or an included gradient canary, so N counts both.
+    With `cfg.epsilon` set, trains with DP-SGD: Poisson sampling at rate `q = batch_size / population` for
+    `epochs / q` steps, the noise multiplier calibrated so the PRV accountant reports `cfg.epsilon` at `cfg.delta`.
+    The privacy unit is one record: a row of `train` or an included gradient canary. An audit must pass a
+    `population` fixed before its canary coins are drawn, so that q, the step count and the noise do not depend on
+    how many canaries were included; it defaults to the actual record count.
     """
     model = load_lora(cfg)
     params = lora_params(model)
@@ -123,11 +130,14 @@ def finetune(
         steps, sigma, q, eps_prv, eps_rdp, scores = len(losses), 0.0, 0.0, math.inf, math.inf, None
     else:
         n_records = train.shape[0] + (0 if canaries is None else int(canaries.included.sum()))
-        q = cfg.batch_size / n_records
+        population = n_records if population is None else population
+        if population < n_records:
+            raise ValueError(f"population {population} is smaller than the {n_records} records trained on")
+        q = cfg.batch_size / population
         steps = round(cfg.epochs / q)
         sigma = calibrate_noise(epsilon=cfg.epsilon, delta=cfg.delta, sample_rate=q, steps=steps)
         batches = itertools.islice(_batches(n_records, q, cfg, generator), steps)
-        scores = _train_dp(model, optimizer, train, batches, canaries, cfg=cfg, sigma=sigma, q=q, n_records=n_records)
+        scores = _train_dp(model, optimizer, train, batches, canaries, cfg=cfg, sigma=sigma, q=q, population=population)
         eps_prv = Accountant("prv", sigma, q, steps).epsilon(cfg.delta)
         eps_rdp = Accountant("rdp", sigma, q, steps).epsilon(cfg.delta)
         losses = []
@@ -181,7 +191,7 @@ def _train_dp(
     cfg: TrainConfig,
     sigma: float,
     q: float,
-    n_records: int,
+    population: int,
 ) -> np.ndarray | None:
     """Records 0..n-1 are rows of `train`; records n.. are the included gradient canaries, in order."""
     params = lora_params(model)
@@ -198,7 +208,7 @@ def _train_dp(
             train[batch[batch < n]],
             clip_norm=cfg.clip_norm,
             noise_multiplier=sigma,
-            expected_batch_size=q * n_records,
+            expected_batch_size=q * population,
             generator=noise,
             physical_batch_size=cfg.physical_batch_size,
             canaries=dirac,
