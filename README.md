@@ -115,5 +115,5 @@ audit; the AUC intervals are 95% document-level bootstrap intervals.
 
 ## Related projects
 
-The secure-aggregation and federated side of private training lives in
-[NIVA](https://github.com/WeiqiNs/NIVA) and [VerifiedFedDP](https://github.com/WeiqiNs/VerifiedFedDP).
+The secure-aggregation side of private training lives in [NIVA](https://github.com/WeiqiNs/NIVA): clients send
+encrypted inputs with validity proofs, and a server sums the valid ones without reading them.
