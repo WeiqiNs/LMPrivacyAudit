@@ -1,9 +1,12 @@
+import argparse
 import json
 import runpy
 import sys
 from pathlib import Path
 
-from lmaudit.cli import main
+import pytest
+
+from lmaudit.cli import lira_pool_size, main, parse_epsilon
 
 PLOTS = Path(__file__).parents[1] / "scripts" / "plots.py"
 
@@ -53,3 +56,20 @@ def test_tiny_run_writes_results_that_report_and_plots_read(tmp_path, capsys, mo
     monkeypatch.setattr(sys, "argv", ["plots.py", str(runs), "--out", str(figures)])
     runpy.run_path(str(PLOTS), run_name="__main__")
     assert {p.name for p in figures.iterdir()} == {"hero.png", "roc.png", "exposure.png"}
+
+
+@pytest.mark.parametrize(("text", "want"), [("inf", None), ("Inf", None), ("infinity", None), ("2", 2.0)])
+def test_epsilon_arguments_parse(text, want):
+    assert parse_epsilon(text) == want
+
+
+@pytest.mark.parametrize("text", ["0", "-1", "-inf", "nan", "x"])
+def test_epsilons_a_dp_run_cannot_use_are_refused(text):
+    with pytest.raises(argparse.ArgumentTypeError):
+        _ = parse_epsilon(text)
+
+
+@pytest.mark.parametrize("text", ["1", "2", "-1"])
+def test_lira_pool_sizes_below_three_are_refused_up_front(text):
+    with pytest.raises(argparse.ArgumentTypeError):
+        _ = lira_pool_size(text)

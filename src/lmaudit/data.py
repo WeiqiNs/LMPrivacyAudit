@@ -8,7 +8,7 @@ Audit canaries come from a third group of documents, one chunk each: real text l
 memorises them as it does members, and from documents no member or non-member shares.
 """
 
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -65,10 +65,14 @@ class Corpus:
 def fetch_documents(source: Source, *, max_docs: int, seed: int) -> list[str]:
     match source:
         case HfSource(dataset=dataset, configs=configs, text_field=text_field):
-            docs: list[str] = []
-            for config in configs:
-                rows = load_dataset(dataset, config, split="train")
-                docs.extend(str(text) for text in rows[text_field] if text)
+            # The source republishes articles (a third of one month's rows are copies), and a copy on each side of
+            # the split would let an attack win by recognising the article, so keep the first copy of each text.
+            docs = _distinct(
+                str(text)
+                for config in configs
+                for text in load_dataset(dataset, config, split="train")[text_field]
+                if text
+            )
             rng = np.random.default_rng(seed)
             picked = rng.permutation(len(docs))[:max_docs]
             return [docs[i] for i in picked]
@@ -76,6 +80,14 @@ def fetch_documents(source: Source, *, max_docs: int, seed: int) -> list[str]:
             rng = np.random.default_rng(seed)
             vocab = [f"w{i}" for i in range(500)]
             return [" ".join(rng.choice(vocab, size=words_per_doc)) for _ in range(min(n_docs, max_docs))]
+
+
+def _distinct(texts: Iterable[str]) -> list[str]:
+    """The first copy of each text, ignoring case and whitespace."""
+    seen: dict[str, str] = {}
+    for text in texts:
+        _ = seen.setdefault(" ".join(text.lower().split()), text)
+    return list(seen.values())
 
 
 def build_corpus(documents: Sequence[str], tokenizer: Tokenizer, cfg: CorpusConfig) -> Corpus:

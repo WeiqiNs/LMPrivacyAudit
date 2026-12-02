@@ -89,7 +89,10 @@ def rocs(audits: list[Json], out: Path) -> None:
     dp = [a for a in audits if math.isfinite(a["claimed_epsilon"])]
     epsilons = sorted(a["claimed_epsilon"] for a in dp)
     for i, a in enumerate(sorted(dp, key=lambda a: a["claimed_epsilon"])):
-        label = f"DP, ε = {epsilons[0]:g} to {epsilons[-1]:g} (AUC ≈ 0.52)" if i == 0 else None
+        aucs = [d["mia"]["auc"]["point"] for d in dp]
+        label = (
+            f"DP, ε = {epsilons[0]:g} to {epsilons[-1]:g} (AUC {min(aucs):.2f} to {max(aucs):.2f})" if i == 0 else None
+        )
         _ = ax.plot(a["mia"]["fpr"], a["mia"]["tpr"], color="#9aa7b8", lw=1.2, label=label)
     for a in audits:
         if not math.isfinite(a["claimed_epsilon"]):
@@ -159,7 +162,13 @@ def exposure(results: list[Json], out: Path) -> None:
     )
     _ = ax.set_xticks(repeats, [str(r) for r in repeats])
     ax.minorticks_off()
-    _ = ax.set_title("Without DP, a secret seen 4 times is ranked first; 16 times, it is extracted", loc="left")
+    ranked_first = [r["repeats"] for r in results if r["exposure"] >= r["max_exposure"] - 1e-9]
+    extracted = [r["repeats"] for r in results if r["extracted"]]
+    title = "Without DP, " + (
+        f"a secret seen {ranked_first[0]} times is ranked first" if ranked_first else "no secret is ranked first"
+    )
+    title += f"; {extracted[0]} times, it is extracted" if extracted else "; none is extracted"
+    _ = ax.set_title(title, loc="left")
     fig.savefig(out / "exposure.png", dpi=DPI, bbox_inches="tight")
 
 

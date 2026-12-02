@@ -1,6 +1,6 @@
 import pytest
 
-from lmaudit.data import CorpusConfig, build_corpus
+from lmaudit.data import CorpusConfig, _distinct, build_corpus
 
 
 def word_tokenizer(text: str) -> dict[str, list[int]]:
@@ -42,3 +42,8 @@ def test_canaries_are_one_full_chunk_from_each_of_their_own_documents():
     assert others | set(canary_docs) == set(range(4, 40))
     with pytest.raises(ValueError, match="hold a full chunk"):
         _ = build_corpus(docs, word_tokenizer, CorpusConfig(chunk_len=4, canary_docs=37))
+
+
+def test_republished_articles_are_kept_once_so_no_copy_can_land_on_the_other_side():
+    texts = ["Storm hits coast.", "Markets rise", "storm  hits\ncoast.", "Markets rise", "New story"]
+    assert _distinct(texts) == ["Storm hits coast.", "Markets rise", "New story"]

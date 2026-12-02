@@ -18,6 +18,11 @@ stays far below its claim.
 Pythia-160M, one seed, on one RTX 5080 (about 37 minutes for everything). ε bounds are 95% lower bounds from the
 one-run audit; intervals are 95% document-level bootstrap intervals.
 
+> **These numbers predate a data fix.** The source republishes articles: the June 2024 snapshot holds 3,449
+> articles but only 2,142 distinct texts, and these runs split copies across sides, so 19% of non-member chunks
+> matched a member chunk and 17% of member chunks were trained 2 to 4 times. The corpus is now deduplicated before
+> the split (no identical chunk crosses it); the tables will be regenerated on the deduplicated corpus.
+
 | run | accountant ε (PRV) | black-box ε ≥ | white-box ε ≥ | MIA AUC [95% CI] | TPR at 1% FPR | perplexity |
 |---|---|---|---|---|---|---|
 | no DP | ∞ | 1.71 | – | 0.882 [0.864, 0.899] | 4.8% [2.3, 8.3] | 29.0 |
@@ -37,8 +42,9 @@ one-run audit; intervals are 95% document-level bootstrap intervals.
 - **DP removes most measurable leakage at every ε tried:** AUC falls from 0.88 to about 0.52 and TPR at 1% false
   positives from 4.8% to about 1%, at a perplexity cost of 29.0 to 37.5–38.8.
 - **A small offset remains under DP:** AUC ≈ 0.524 at every ε, with intervals that exclude 0.5. It does not move with
-  ε (or with the fixed-batch bug), so it does not behave like leakage DP controls; the single member/non-member split
-  is the likelier cause, which several seeds would settle.
+  ε (or with the fixed-batch bug), so it does not behave like leakage DP controls. Duplicated articles (above) are
+  one candidate cause: a chunk trained several times is protected only as a group. The deduplicated rerun and
+  several seeds would settle it.
 - **The fixed-batch bug is not detected:** the summed-gradient statistic sees the same signal under shuffling as
   under Poisson sampling; catching it needs a dedicated audit (Chua et al., ICML 2024).
 - **LiRA** with 8 models: at no DP, AUC 0.96 online (TPR at 1% FPR 38% [29, 48]) and 0.95 offline (27% [22, 35]);
@@ -67,7 +73,7 @@ one-run audit; intervals are 95% document-level bootstrap intervals.
 | | |
 |---|---|
 | model | Pythia-160M, LoRA rank 16, α 32, on the attention and MLP projections |
-| data | BBC News, June 2024 (`RealTimeData/bbc_news_alltime`, config `2024-06`); 3,000 documents, 128-token chunks |
+| data | BBC News, June 2024 (`RealTimeData/bbc_news_alltime`, config `2024-06`); 3,000 rows sampled (1,975 distinct articles), 128-token chunks |
 | split | 1,000 canary documents (one chunk each); the rest split at random by document: 4,207 member chunks (744 documents), 4,334 non-member chunks (734 documents) |
 | training | 3 epochs, learning rate 5e-4, batch 32 (expected, Poisson-sampled under DP), 582 DP steps, sample rate 0.0052 |
 | DP-SGD | clip norm 1.0, δ = 1e-5, noise multipliers 0.478 / 0.591 / 0.721 / 0.884 for ε = 8 / 4 / 2 / 1 (PRV accountant) |

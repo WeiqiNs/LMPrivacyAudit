@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -11,8 +12,33 @@ from lmaudit.experiment import Context, audit_run, exposure_run, lira_run, prese
 
 
 def parse_epsilon(text: str) -> float | None:
-    """`inf` means a non-DP run."""
-    return None if text == "inf" else float(text)
+    """`inf` (any spelling) means a non-DP run; otherwise a positive, finite epsilon."""
+    return None if text.lower() in ("inf", "infinity") else parse_dp_epsilon(text)
+
+
+def parse_dp_epsilon(text: str) -> float:
+    """A positive, finite epsilon for a DP run."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError(f"a DP run needs a positive, finite epsilon, got {text!r}")
+    return value
+
+
+def positive_int(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {text}")
+    return value
+
+
+def lira_pool_size(text: str) -> int:
+    value = int(text)
+    if value != 0 and value < 3:
+        raise argparse.ArgumentTypeError(f"LiRA needs at least 3 models (or 0 to skip it), got {text}")
+    return value
 
 
 def parse_bug(text: str) -> Bug:
@@ -93,10 +119,10 @@ def main(argv: Sequence[str] | None = None) -> None:
     _ = p_run.add_argument("--out", type=Path, required=True)
     _ = p_run.add_argument("--epsilons", type=parse_epsilon, nargs="*", default=[None, 8.0, 4.0, 2.0, 1.0])
     _ = p_run.add_argument("--bugs", type=parse_bug, nargs="*", default=[])
-    _ = p_run.add_argument("--bug-epsilon", type=float, default=1.0)
-    _ = p_run.add_argument("--exposure", type=int, nargs="*", default=[], help="repeat counts, e.g. 1 4 16")
-    _ = p_run.add_argument("--n-candidates", type=int, default=10_000)
-    _ = p_run.add_argument("--lira", type=int, default=0, help="pool size K (at least 3); 0 skips LiRA")
+    _ = p_run.add_argument("--bug-epsilon", type=parse_dp_epsilon, default=1.0)
+    _ = p_run.add_argument("--exposure", type=positive_int, nargs="*", default=[], help="repeat counts, e.g. 1 4 16")
+    _ = p_run.add_argument("--n-candidates", type=positive_int, default=10_000)
+    _ = p_run.add_argument("--lira", type=lira_pool_size, default=0, help="pool size K (at least 3); 0 skips LiRA")
     _ = p_run.add_argument("--lira-epsilons", type=parse_epsilon, nargs="*", default=[None, 8.0])
     p_run.set_defaults(func=run)
     p_report = sub.add_parser("report", help="tabulate the JSON results of a run")
