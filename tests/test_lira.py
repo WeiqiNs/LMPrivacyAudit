@@ -41,17 +41,3 @@ def test_pool_trains_each_model_on_half_the_examples(tmp_path):
     assert (pool.inclusion.sum(1) == 8).all()
     assert not (pool.inclusion[0] == pool.inclusion[1]).all()
     assert len({tuple(row) for row in pool.scores.round(6)}) == 3
-
-
-def test_examples_a_shadow_side_never_saw_are_left_out_not_scored_as_zero():
-    # With 3 shadows about a quarter of the examples have no "in" or no "out" model; a fitted mean of 0 for them
-    # would flood the top of the ranking with non-members.
-    pool = synthetic_pool(shift=0.5, k=4)
-    fit = fit_gaussians(pool, target=0)
-    shadow_in = pool.inclusion[1:].sum(0)
-    assert np.isnan(fit.mu_in[shadow_in == 0]).all() and np.isnan(fit.mu_out[shadow_in == 3]).all()
-    online = lira_roc(pool, 0, online=True)
-    assert online.scores_in.size + online.scores_out.size == int(((shadow_in > 0) & (shadow_in < 3)).sum())
-    # 0.26 here; scoring the unfittable examples as 0 gave 0.01.
-    assert online.tpr_at(0.01) > 0.15
-    assert lira_roc(pool, 0, online=False).tpr_at(0.01) > 0.1

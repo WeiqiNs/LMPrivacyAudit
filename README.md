@@ -1,82 +1,94 @@
 # LMPrivacyAudit
 
+[![CI](https://github.com/WeiqiNs/LMPrivacyAudit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/WeiqiNs/LMPrivacyAudit/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Privacy auditing that catches broken DP implementations. A small language model (Pythia-160M) is fine-tuned with
 LoRA adapters, first without DP to show that it leaks its training data, then with a hand-written DP-SGD. One-run
-canary audits, a black-box one and a white-box one, then turn each training run into an empirical lower bound on
-its epsilon. The white-box audit catches three of four deliberately planted DP bugs: each run claims ε ≈ 1, and the
-audit proves ε > 2 at 95% confidence.
+canary audits, a black-box one and a white-box one, turn each training run into an empirical lower bound on its ε,
+and deliberately planted DP bugs must push that bound above the ε the accountant claims.
+
+## Results
+
+The white-box audit proves that three of four buggy DP-SGD runs leak more than they claim, while every correct run
+stays far below its claim.
+
+![Audit lower bounds against claimed epsilon](figures/hero.png)
+
+Pythia-160M, one seed, on one RTX 5080 (about 37 minutes for everything). ε bounds are 95% lower bounds from the
+one-run audit; intervals are 95% document-level bootstrap intervals.
+
+| run | accountant ε (PRV) | black-box ε ≥ | white-box ε ≥ | MIA AUC [95% CI] | TPR at 1% FPR | perplexity |
+|---|---|---|---|---|---|---|
+| no DP | ∞ | 1.71 | – | 0.882 [0.864, 0.899] | 4.8% [2.3, 8.3] | 29.0 |
+| DP | 7.99 | 0.00 | 0.30 | 0.527 [0.510, 0.544] | 1.2% [0.8, 1.7] | 37.5 |
+| DP | 3.99 | 0.00 | 0.20 | 0.524 [0.506, 0.541] | 1.3% [0.7, 1.8] | 37.8 |
+| DP | 2.00 | 0.00 | 0.08 | 0.523 [0.506, 0.539] | 1.4% [0.7, 1.7] | 38.3 |
+| DP | 0.99 | 0.00 | 0.04 | 0.524 [0.507, 0.540] | 0.9% [0.5, 1.6] | 38.8 |
+| bug: no clipping | 0.99 | 0.00 | **2.12** | 0.570 [0.549, 0.589] | 1.5% [0.8, 2.1] | 34.7 |
+| bug: noise 10× too small | 0.99 | 0.00 | **2.18** | 0.581 [0.560, 0.602] | 1.6% [1.0, 2.0] | 34.5 |
+| bug: noise scaled by realised batch | 0.99 | 0.10 | **2.90** | 0.643 [0.624, 0.665] | 1.6% [1.1, 2.4] | 33.1 |
+| bug: fixed batches, Poisson accounting | 0.99 | 0.00 | 0.08 | 0.523 [0.506, 0.539] | 1.0% [0.6, 1.4] | 38.8 |
+
+- **Three of four bugs caught:** each claims ε ≈ 1 and the white-box audit proves ε ≥ 2.1 to 2.9. Correct runs stay
+  at most 0.30 at a claimed 8.
+- **The black-box audit is loose**, as expected: it detects leakage without DP (ε ≥ 1.71) but none of the bugs, even
+  where the attack AUC visibly rises (0.64 for mis-scaled noise).
+- **DP removes most measurable leakage at every ε tried:** AUC falls from 0.88 to about 0.52 and TPR at 1% false
+  positives from 4.8% to about 1%, at a perplexity cost of 29.0 to 37.5–38.8.
+- **A small offset remains under DP:** AUC ≈ 0.524 at every ε, with intervals that exclude 0.5. It does not move with
+  ε (or with the fixed-batch bug), so it does not behave like leakage DP controls; the single member/non-member split
+  is the likelier cause, which several seeds would settle.
+- **The fixed-batch bug is not detected:** the summed-gradient statistic sees the same signal under shuffling as
+  under Poisson sampling; catching it needs a dedicated audit (Chua et al., ICML 2024).
+- **LiRA** with 8 models: at no DP, AUC 0.945 (offline; TPR at 1% FPR 27% [22, 35]); at ε = 8, AUC 0.49 to 0.54.
+
+![Membership inference ROC](figures/roc.png) ![Exposure of an inserted secret](figures/exposure.png)
 
 ## The attacks in plain language
 
 - **Membership inference.** Given a text chunk, guess whether it was in the fine-tuning set. A model is more
   confident on text it trained on, so a low loss suggests "member". The *reference attack* subtracts the base
   model's loss, so a chunk that is easy for any model does not look like a member.
-- **LiRA.** Train many models, each on a random half of the chunks. For each chunk, learn what its score looks like
+- **LiRA.** Train many models, each on a random half of the data. For each chunk, learn what its score looks like
   when it was in training and when it was not, then ask which of the two the target model's score fits better.
-- **Canary audits.** Plant m records ("canaries"), each included by a coin flip. After training, guess which
-  coins came up heads. Under epsilon-DP no attacker can guess much better than a coin biased by
-  e^epsilon / (1 + e^epsilon), so many correct guesses prove that the run is *not* epsilon-DP. The black-box version
-  plants real news chunks, one from each of 1,000 documents held out of the member/non-member split, and reads
-  the final model. The white-box version plants gradients directly and reads every noisy gradient DP-SGD releases.
+- **Canary audits.** Plant m records ("canaries"), each included by a coin flip. After training, guess which coins
+  came up heads. Under ε-DP no attacker can guess much better than a coin biased by e^ε / (1 + e^ε), so many correct
+  guesses prove the run is *not* ε-DP. The black-box version plants real news chunks, one from each of 1,000
+  documents held out of the member/non-member split, and reads the final model. The white-box version plants
+  gradients directly and reads every noisy gradient DP-SGD releases.
 - **Exposure and extraction.** Insert a secret (an 8-digit number after a fixed prefix) r times. Exposure measures
-  how far the true secret ranks above random candidates under the model. Extraction asks whether greedy decoding,
-  restricted to digits, reproduces it.
+  how far the true secret ranks above 10,000 random candidates; extraction asks whether greedy decoding reproduces it.
 
-## Results
+## Setup
 
-Pythia-160M, LoRA rank 16, BBC News June 2024, 1,000 input and 1,000 gradient canaries, δ = 1e-5, one seed; the
-full command [below](#running) took about 37 minutes on one RTX 5080. The epsilon bounds are 95% lower bounds from
-the one-run audit; the AUC intervals are 95% document-level bootstrap intervals.
+| | |
+|---|---|
+| model | Pythia-160M, LoRA rank 16, α 32, on the attention and MLP projections |
+| data | BBC News, June 2024 (`RealTimeData/bbc_news_alltime`, config `2024-06`); 3,000 documents, 128-token chunks |
+| split | 1,000 canary documents (one chunk each); the rest split at random by document: 4,207 member chunks (744 documents), 4,334 non-member chunks (734 documents) |
+| training | 3 epochs, learning rate 5e-4, batch 32 (expected, Poisson-sampled under DP), 582 DP steps, sample rate 0.0052 |
+| DP-SGD | clip norm 1.0, δ = 1e-5, noise multipliers 0.478 / 0.591 / 0.721 / 0.884 for ε = 8 / 4 / 2 / 1 (PRV accountant) |
+| audits | 1,000 input canaries and 1,000 gradient canaries (norm 10× the clip), each included with probability ½; 100 positive and 100 negative guesses fixed in advance |
 
-![Empirical against accountant epsilon](figures/hero.png)
+Pythia was trained on the Pile (collected up to 2020), so none of this text was in pretraining. Members and
+non-members are split **uniformly at random by document**: many LLM membership benchmarks split by time or source,
+and a blind classifier can then win from the distribution shift alone (Duan et al. 2024; Das et al., "Blind
+Baselines Beat Membership Inference Attacks for Foundation Models"; Meeus et al., SoK). Splitting by document keeps
+an article's chunks on one side, so an attack cannot win by recognising the article.
 
-| run | accountant ε (PRV) | black-box ε ≥ | white-box ε ≥ | MIA AUC [95% CI] | perplexity |
-|---|---|---|---|---|---|
-| no DP | ∞ | 1.71 | – | 0.882 [0.864, 0.899] | 29.0 |
-| DP | 7.99 | 0.00 | 0.30 | 0.527 [0.510, 0.544] | 37.5 |
-| DP | 3.99 | 0.00 | 0.20 | 0.524 [0.506, 0.541] | 37.8 |
-| DP | 2.00 | 0.00 | 0.08 | 0.523 [0.506, 0.539] | 38.3 |
-| DP | 0.99 | 0.00 | 0.04 | 0.524 [0.507, 0.540] | 38.8 |
-| bug: no clipping | 0.99 | 0.00 | **2.12** | 0.570 [0.549, 0.589] | 34.7 |
-| bug: noise 10× too small | 0.99 | 0.00 | **2.18** | 0.581 [0.560, 0.602] | 34.5 |
-| bug: noise scaled by realised batch | 0.99 | 0.10 | **2.90** | 0.643 [0.624, 0.665] | 33.1 |
-| bug: fixed batches accounted as Poisson | 0.99 | 0.00 | 0.08 | 0.523 [0.506, 0.539] | 38.8 |
-
-- **The white-box audit catches three of the four planted bugs**, with bounds of 2.1 to 2.9. Correct
-  runs stay well below the line (at most 0.30 at a claimed 8).
-- **The black-box audit is loose**, as expected: it detects leakage without DP (ε ≥ 1.71) but not the bugs, even
-  where the membership-inference AUC visibly rises (0.64 for mis-scaled noise).
-- **DP removes most measurable leakage at every ε tried**: AUC falls from 0.88 to about 0.52, at a perplexity cost
-  of 29.0 to 37.5–38.8. The curves for ε = 1 to 8 are nearly indistinguishable at this scale.
-- **A small offset remains under DP**: AUC ≈ 0.524 at every ε, and the document-level intervals still exclude 0.5.
-  It does not move with ε, which suggests the fixed document split rather than leakage that DP controls. All runs
-  share one seed, so that is weak evidence; several splits and seeds would settle it.
-- **The fixed-batch bug is not detected.** The summed-gradient statistic sees the same signal under shuffling as
-  under Poisson sampling; catching it needs a dedicated audit (Chua et al. 2024).
-- LiRA with 8 models: at ε = ∞, AUC 0.950 (offline, TPR@1% FPR 0.27 [0.22, 0.35]) and 0.963 (online, TPR@1% FPR
-  0.38 [0.29, 0.48]). At ε = 8, AUC 0.49 to 0.53. Examples that no shadow model can score (up to 1.7%) are left out.
-- Exposure of a secret inserted r times without DP: 5.1 bits at r = 1, and the 13.3-bit maximum (rank 1 of 10,000
-  candidates) at r = 4 and 16. Greedy decoding extracts it only at r = 16.
-
-## What this does not show
-
-- A bound below the claimed epsilon does not show that an implementation is correct. One-run audits are loose,
-  especially black-box ones, and the bound is capped by the number of canaries and guesses.
-- The accountant's epsilon is not the privacy of a document, a user or a repeated secret: those are groups of
-  records, protected only at the group level.
-- The source republishes articles: 20% of non-member chunks match a member chunk, distorting every
-  membership result above.
-- Hyperparameter search leaks too and is not accounted for.
-- Only LoRA fine-tuning of a 160M model is covered: no full-parameter DP and no larger models.
-- The multi-run audit of Jagielski et al. (2020) is not implemented, and LiRA uses one pool, not several seeds.
+`lmaudit.dp.dp_sgd_step` computes per-sample gradients of the LoRA parameters with `torch.func.vmap(grad(...))`,
+clips each to norm C, sums over fixed-size micro-batches, adds N(0, σ²C²) and divides by the **expected** batch size
+qN. The audit population is fixed before the canary coins are drawn, so q, the step count and σ do not depend on
+them. The privacy unit is one chunk; see [`THREAT_MODEL.md`](THREAT_MODEL.md). Hyperparameter tuning is not
+accounted for. The planted bugs are in `lmaudit.bugs`.
 
 ## Running
 
 ```sh
 uv sync --group dev
-uv run pytest                                  # CPU tests on the tiny random GPT-NeoX
+uv run pytest                                  # CPU tests on a tiny random GPT-NeoX
 uv run pytest -m gpu                           # short GPU checks on Pythia-160M
-uv run lmaudit run --preset tiny --out runs/tiny --epsilons inf 2   # CPU smoke run
 uv run lmaudit run --preset pythia --out runs/pythia \
     --epsilons inf 8 4 2 1 \
     --bugs NO_CLIP "NOISE_TOO_SMALL(0.1)" NOISE_SCALED_BY_REALISED_BATCH FIXED_BATCH_ACCOUNTED_AS_POISSON \
@@ -85,35 +97,31 @@ uv run lmaudit report runs/pythia
 uv run python scripts/plots.py runs/pythia --out figures
 ```
 
-Every run is seeded and writes JSON under `--out`; `scripts/plots.py` reads only those files. The figures are:
-the empirical epsilon against the accountant's, without the ε = ∞ run (`hero.png`), log-log ROC curves
-(`roc.png`), perplexity against epsilon (`perplexity.png`), and exposure against the repeat count (`exposure.png`).
-TPR at 0.1% FPR is reported only with at least 10,000 non-members, and every rate carries a 95% bootstrap CI that
-resamples whole documents: membership is assigned per document and chunks of one document are correlated.
+Every run is seeded and writes JSON under `--out`; `scripts/plots.py` reads only those files. TPR at 0.1% FPR is
+reported only with at least 10,000 non-members.
 
-## Data
+## What this does not show
 
-The fine-tuning text is BBC News articles from June 2024 (`RealTimeData/bbc_news_alltime`, config `2024-06`).
-Pythia was trained on the Pile, collected up to 2020, so none of this text was in pretraining.
+- A bound below the claimed ε does not show that an implementation is correct. One-run audits are loose, especially
+  black-box ones, and the bound is capped by the number of canaries and guesses.
+- The accountant's ε is not the privacy of a document, a user or a repeated secret: those are groups of records,
+  protected only at the group level.
+- One seed and one member/non-member split; hyperparameter search is not accounted for.
+- Only LoRA fine-tuning of a 160M model: no full-parameter DP and no larger models.
 
-Members and non-members are split **uniformly at random by document** (`lmaudit.data.build_corpus`). Many LLM
-membership benchmarks split members and non-members by time or by source. A blind classifier that never queries the
-model can then tell the two sets apart from the distribution shift alone, and the reported attack success is not
-privacy leakage (Duan et al. 2024; Das et al., "Blind Baselines Beat Membership Inference Attacks for Foundation
-Models"; Meeus et al., SoK on membership inference for LLMs). Splitting one snapshot at random makes members and
-non-members identically distributed. Splitting by document keeps the chunks of one copy of an article on one side. LiRA is the exception: it re-splits the pooled chunks for each model.
+## Prior work
 
-## DP-SGD and accounting
+- One-run auditing: Steinke, Nasr and Jagielski, "Privacy Auditing with One (1) Training Run", NeurIPS 2023.
+- Gradient canaries and tight auditing: Nasr et al., "Tight Auditing of Differentially Private Machine Learning",
+  USENIX Security 2023.
+- LiRA: Carlini et al., "Membership Inference Attacks From First Principles", IEEE S&P 2022.
+- Exposure: Carlini et al., "The Secret Sharer", USENIX Security 2019.
+- Shuffling against Poisson sampling: Chua et al., "How Private are DP-SGD Implementations?", ICML 2024.
+- DP-SGD: Abadi et al., "Deep Learning with Differential Privacy", CCS 2016.
 
-`lmaudit.dp.dp_sgd_step` computes per-sample gradients of the LoRA parameters with `torch.func.vmap(grad(...))`,
-clips each to norm C, sums them over fixed-size micro-batches, adds N(0, sigma^2 C^2) and divides by the
-**expected** batch size qN. Batches are Poisson-sampled. The noise multiplier is calibrated so that Opacus's PRV
-accountant reports the target epsilon at delta = 1e-5. RDP is reported only for comparison. The privacy unit is one
-chunk; see [THREAT_MODEL.md](THREAT_MODEL.md). Hyperparameter tuning is not accounted for.
-
-The planted bugs are in `lmaudit.bugs`; `TrainConfig.bug` selects one.
+This project contributes an implementation, the planted-bug evaluation and its measurements, not a new method.
 
 ## Related projects
 
-The secure-aggregation side of private training lives in [NIVA](https://github.com/WeiqiNs/NIVA): clients send
-encrypted inputs with validity proofs, and a server sums the valid ones without reading them.
+The secure-aggregation side of private training lives in [NIVA](https://github.com/WeiqiNs/NIVA), and attested
+oblivious storage in [OblivTEE](https://github.com/WeiqiNs/OblivTEE).

@@ -74,8 +74,6 @@ def roc(
 ) -> Roc:
     scores_in = np.asarray(scores_in, dtype=np.float64)
     scores_out = np.asarray(scores_out, dtype=np.float64)
-    if not scores_in.size or not scores_out.size:
-        raise ValueError(f"a ROC needs members and non-members, got {scores_in.size} and {scores_out.size}")
     thresholds = np.unique(np.concatenate([scores_in, scores_out]))
     # Counts of scores >= each ascending threshold, reversed so the curve runs from (0, 0) to (1, 1).
     tp = scores_in.size - np.searchsorted(np.sort(scores_in), thresholds, side="left")

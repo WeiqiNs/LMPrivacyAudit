@@ -29,7 +29,7 @@ def test_tiny_run_writes_results_that_report_and_plots_read(tmp_path, capsys, mo
             "--n-candidates",
             "50",
             "--lira",
-            "3",
+            "2",
             "--lira-epsilons",
             "inf",
         ]
@@ -52,4 +52,4 @@ def test_tiny_run_writes_results_that_report_and_plots_read(tmp_path, capsys, mo
     figures = tmp_path / "figures"
     monkeypatch.setattr(sys, "argv", ["plots.py", str(runs), "--out", str(figures)])
     runpy.run_path(str(PLOTS), run_name="__main__")
-    assert {p.name for p in figures.iterdir()} == {"hero.png", "roc.png", "perplexity.png", "exposure.png"}
+    assert {p.name for p in figures.iterdir()} == {"hero.png", "roc.png", "exposure.png"}
