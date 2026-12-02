@@ -96,7 +96,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     _ = p_run.add_argument("--bug-epsilon", type=float, default=1.0)
     _ = p_run.add_argument("--exposure", type=int, nargs="*", default=[], help="repeat counts, e.g. 1 4 16")
     _ = p_run.add_argument("--n-candidates", type=int, default=10_000)
-    _ = p_run.add_argument("--lira", type=int, default=0, help="pool size K; 0 skips LiRA")
+    _ = p_run.add_argument("--lira", type=int, default=0, help="pool size K (at least 3); 0 skips LiRA")
     _ = p_run.add_argument("--lira-epsilons", type=parse_epsilon, nargs="*", default=[None, 8.0])
     p_run.set_defaults(func=run)
     p_report = sub.add_parser("report", help="tabulate the JSON results of a run")

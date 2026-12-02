@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.stats import chisquare
 
-from lmaudit.audit import one_run_audit
+from lmaudit.audit import epsilon_lower_bound, one_run_audit, p_value
 from lmaudit.canaries import gradient_canaries, make_canaries
 
 
@@ -56,3 +56,35 @@ def test_a_perfect_attack_bound_grows_with_m_and_a_random_one_stays_near_zero():
 def test_too_many_guesses_are_rejected():
     with pytest.raises(ValueError, match="exceed"):
         one_run_audit(np.zeros(4), np.zeros(4, dtype=bool), k_pos=3, k_neg=2, delta=0.0, confidence=0.95)
+
+
+def test_the_delta_term_counts_every_canary_not_only_the_guesses():
+    # The theorem's delta term scales with m, the number of canaries, even when the auditor guesses on r < m of them.
+    def p(m):
+        return p_value(m=m, r=200, v=150, epsilon=1.0, delta=1e-4)
+
+    assert p(1000) - p(0) > 0
+    assert abs((p(1000) - p(0)) - 2 * (p(500) - p(0))) < 1e-12
+
+
+def test_the_bound_is_an_epsilon_the_count_rejects():
+    bound = epsilon_lower_bound(m=1000, r=200, v=180, delta=1e-5, confidence=0.95)
+    assert bound > 0
+    assert p_value(m=1000, r=200, v=180, epsilon=bound, delta=1e-5) < 0.05
+    assert p_value(m=1000, r=200, v=180, epsilon=bound + 0.01, delta=1e-5) >= 0.05
+
+
+@pytest.mark.parametrize(
+    ("included", "kwargs"),
+    [
+        (np.ones(10, dtype=int), {}),
+        (np.ones(11, dtype=bool), {}),
+        (np.ones(10, dtype=bool), {"confidence": 0.0}),
+        (np.ones(10, dtype=bool), {"delta": -1e-5}),
+    ],
+    ids=["integer inclusion", "wrong length", "zero confidence", "negative delta"],
+)
+def test_inputs_outside_the_theorem_are_refused(included, kwargs):
+    args = {"k_pos": 2, "k_neg": 2, "delta": 1e-5, "confidence": 0.95} | kwargs
+    with pytest.raises(ValueError):
+        _ = one_run_audit(np.arange(10.0), included, **args)

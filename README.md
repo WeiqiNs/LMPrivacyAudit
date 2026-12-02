@@ -41,7 +41,9 @@ one-run audit; intervals are 95% document-level bootstrap intervals.
   is the likelier cause, which several seeds would settle.
 - **The fixed-batch bug is not detected:** the summed-gradient statistic sees the same signal under shuffling as
   under Poisson sampling; catching it needs a dedicated audit (Chua et al., ICML 2024).
-- **LiRA** with 8 models: at no DP, AUC 0.945 (offline; TPR at 1% FPR 27% [22, 35]); at ε = 8, AUC 0.49 to 0.54.
+- **LiRA** with 8 models: at no DP, AUC 0.96 online (TPR at 1% FPR 38% [29, 48]) and 0.95 offline (27% [22, 35]);
+  at ε = 8, AUC 0.49 to 0.53. Chunks that no shadow model trained on, or that every one did, are left out (up to 2%).
+  LiRA splits its pool by chunk, not by document, so these numbers are not comparable with the document-split rows.
 
 ![Membership inference ROC](figures/roc.png) ![Exposure of an inserted secret](figures/exposure.png)
 

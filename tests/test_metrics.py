@@ -1,6 +1,7 @@
 import math
 
 import numpy as np
+import pytest
 
 from lmaudit.metrics import roc
 
@@ -45,3 +46,8 @@ def test_document_bootstrap_widens_the_interval_for_clustered_scores():
     assert (document.high - document.low) > 3 * (chunk.high - chunk.low)
     # The width of a 60-vs-60 AUC interval is about 0.2; chunk resampling gives about 0.045.
     assert 0.12 < document.high - document.low < 0.3
+
+
+def test_a_roc_without_members_or_non_members_is_refused():
+    with pytest.raises(ValueError, match="members and non-members"):
+        _ = roc(np.array([]), np.array([0.5]))
