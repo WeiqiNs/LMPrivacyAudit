@@ -16,14 +16,19 @@ class NoiseScaledByRealisedBatch:
 
 @dataclass(frozen=True, slots=True)
 class FixedBatchAccountedAsPoisson:
-    """Shuffled fixed-size batches (each record exactly once per epoch) accounted as Poisson sampling."""
+    """Shuffled fixed-size batches (each record exactly once per epoch; the last batch of an epoch may be shorter)
+    accounted as Poisson sampling."""
 
 
 @dataclass(frozen=True, slots=True)
 class NoiseTooSmall:
-    """The noise standard deviation is multiplied by `factor` < 1."""
+    """The noise standard deviation is multiplied by `factor`, with 0 <= factor < 1."""
 
     factor: float
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.factor < 1:
+            raise ValueError(f"NOISE_TOO_SMALL needs a factor in [0, 1), got {self.factor}")
 
 
 type Bug = NoClip | NoiseScaledByRealisedBatch | FixedBatchAccountedAsPoisson | NoiseTooSmall
