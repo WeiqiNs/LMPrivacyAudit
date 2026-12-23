@@ -12,7 +12,7 @@ import torch
 from scipy.stats import norm  # pyright: ignore[reportMissingTypeStubs]  scipy ships no stubs
 
 from lmaudit.attacks import loss_score
-from lmaudit.metrics import Roc, roc
+from lmaudit.metrics import Interval, Roc, percentile_interval, roc
 from lmaudit.train import TrainConfig, finetune
 
 
@@ -72,13 +72,73 @@ def lira_scores(pool: LiraPool, target: int, *, online: bool) -> np.ndarray:
     return norm.logcdf(x, fit.mu_out, fit.sigma_out)
 
 
-def lira_roc(pool: LiraPool, target: int, *, online: bool, documents: np.ndarray | None = None) -> Roc:
+def lira_roc(
+    pool: LiraPool,
+    target: int,
+    *,
+    online: bool,
+    documents: np.ndarray | None = None,
+    examples: np.ndarray | None = None,
+) -> Roc:
     """`documents` gives each pool example's document, so the bootstrap resamples documents. Examples that cannot be
-    scored (see `lira_scores`) are left out, members and non-members alike."""
+    scored (see `lira_scores`) are left out, members and non-members alike, as are those outside the mask `examples`."""
     scores = lira_scores(pool, target, online=online)
     scored = ~np.isnan(scores)
+    if examples is not None:
+        scored &= examples
     scores, member = scores[scored], pool.inclusion[target][scored]
     documents = None if documents is None else documents[scored]
     if documents is None:
         return roc(scores[member], scores[~member])
     return roc(scores[member], scores[~member], groups_in=documents[member], groups_out=documents[~member])
+
+
+@dataclass(frozen=True, slots=True)
+class AttackSummary:
+    auc: Interval
+    tpr_at_1pct: Interval
+
+
+@dataclass(frozen=True, slots=True)
+class LiraSummary:
+    online: AttackSummary
+    offline: AttackSummary
+    online_minus_offline: AttackSummary
+
+
+def summarise_lira(pool: LiraPool, documents: np.ndarray, *, n_boot: int = 1000, seed: int = 0) -> LiraSummary:
+    """Each attack's metrics averaged over every model as the target, with 95% document-bootstrap intervals.
+
+    Both attacks are scored on the same examples (those with shadows on both sides), and every resample of the
+    documents is applied to all targets and both attacks, so the interval of the difference is a paired one."""
+    curves: list[tuple[Roc, Roc]] = []
+    for target in range(pool.scores.shape[0]):
+        fit = fit_gaussians(pool, target)
+        both = ~np.isnan(fit.mu_in) & ~np.isnan(fit.mu_out)
+        online, offline = (
+            lira_roc(pool, target, online=online, documents=documents, examples=both) for online in (True, False)
+        )
+        curves.append((online, offline))
+
+    def metrics(copies: np.ndarray | None) -> np.ndarray:
+        """(attack, metric): AUC and TPR at 1% FPR, averaged over targets."""
+        values = [
+            [(r.auc, r.tpr_at(0.01)) for r in (pair if copies is None else [c.resampled(copies) for c in pair])]
+            for pair in curves
+        ]
+        return np.mean(values, axis=0)
+
+    rng = np.random.default_rng(seed)
+    n_docs = int(documents.max()) + 1
+    present = np.unique(documents)
+    draws = np.stack([metrics(np.bincount(rng.choice(present, present.size), minlength=n_docs)) for _ in range(n_boot)])
+    point = metrics(None)
+
+    def attack(value: np.ndarray, resampled: np.ndarray) -> AttackSummary:
+        return AttackSummary(*(percentile_interval(float(value[i]), resampled[:, i]) for i in range(2)))
+
+    return LiraSummary(
+        online=attack(point[0], draws[:, 0]),
+        offline=attack(point[1], draws[:, 1]),
+        online_minus_offline=attack(point[0] - point[1], draws[:, 0] - draws[:, 1]),
+    )

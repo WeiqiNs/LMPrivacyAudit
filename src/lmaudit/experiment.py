@@ -2,9 +2,10 @@
 
 import json
 import math
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import torch
@@ -16,11 +17,12 @@ from lmaudit.audit import AuditConfig
 from lmaudit.bugs import Bug, bug_name
 from lmaudit.canaries import gradient_canaries, make_canaries
 from lmaudit.data import Corpus, CorpusConfig, SyntheticSource, load_corpus
-from lmaudit.lira import lira_roc, train_lira_pool
+from lmaudit.lira import AttackSummary, summarise_lira, train_lira_pool
 from lmaudit.memorization import exposure, extract, make_secret_canary
 from lmaudit.metrics import Interval, Roc, roc
 from lmaudit.train import TINY_MODEL, TrainConfig, finetune, load_base, load_lora, lora_params
 
+type Json = dict[str, Any]  # pyright: ignore[reportExplicitAny]  parsed JSON is dynamically typed
 type Preset = Literal["tiny", "pythia"]
 
 
@@ -31,14 +33,23 @@ class Experiment:
     audit: AuditConfig = field(default_factory=AuditConfig)
 
 
-def preset(name: Preset) -> Experiment:
+def preset(name: Preset, seed: int = 0) -> Experiment:
+    """`seed` draws everything random: the document split, training and its noise, and the canary coins."""
     match name:
         case "pythia":
-            return Experiment(corpus=CorpusConfig(max_docs=3000, canary_docs=1000))
+            return Experiment(
+                corpus=CorpusConfig(max_docs=3000, canary_docs=1000, seed=seed),
+                train=TrainConfig(seed=seed),
+                audit=AuditConfig(seed=seed),
+            )
         case "tiny":
             return Experiment(
                 corpus=CorpusConfig(
-                    source=SyntheticSource(n_docs=240, words_per_doc=100), chunk_len=32, max_docs=240, canary_docs=200
+                    source=SyntheticSource(n_docs=240, words_per_doc=100),
+                    chunk_len=32,
+                    max_docs=240,
+                    canary_docs=200,
+                    seed=seed,
                 ),
                 train=TrainConfig(
                     model_name=TINY_MODEL,
@@ -48,8 +59,9 @@ def preset(name: Preset) -> Experiment:
                     epochs=2,
                     batch_size=16,
                     physical_batch_size=8,
+                    seed=seed,
                 ),
-                audit=AuditConfig(m=200, k_pos=20, k_neg=20),
+                audit=AuditConfig(m=200, k_pos=20, k_neg=20, seed=seed),
             )
 
 
@@ -90,6 +102,15 @@ def write_json(path: Path, result: "AuditResult | ExposureResult | LiraResult") 
     """Python's json writes an infinite epsilon (a non-DP run) as `Infinity`, which `json.loads` reads back."""
     path.parent.mkdir(parents=True, exist_ok=True)
     _ = path.write_text(json.dumps(asdict(result), indent=2))
+
+
+def load_seeds(root: Path, kinds: Sequence[str]) -> dict[str, list[Json]]:
+    """Results of the runs repeated per seed, keyed by run ("audit/eps_8") with one entry per seed."""
+    runs: dict[str, list[Json]] = {}
+    for kind in kinds:
+        for path in sorted(root.glob(f"seed_*/{kind}/*/result.json")):
+            runs.setdefault(f"{kind}/{path.parent.name}", []).append(json.loads(path.read_text()))
+    return runs
 
 
 class Context:
@@ -182,21 +203,24 @@ def exposure_run(ctx: Context, repeats: int, out: Path, *, n_candidates: int = 1
 @dataclass(frozen=True, slots=True)
 class LiraResult:
     claimed_epsilon: float
-    models: int
-    online: RocSummary
-    offline: RocSummary
+    models: int  # each one the target once
+    online: AttackSummary
+    offline: AttackSummary
+    online_minus_offline: AttackSummary
 
 
 def lira_run(ctx: Context, epsilon: float | None, k: int, out: Path) -> LiraResult:
     pool = torch.cat([ctx.corpus.members, ctx.corpus.non_members])
     lira = train_lira_pool(k, replace(ctx.exp.train, epsilon=epsilon), pool, out)
-    np.savez(out / "pool.npz", inclusion=lira.inclusion, scores=lira.scores)
     documents = np.concatenate([ctx.corpus.member_doc, ctx.corpus.non_member_doc])
+    np.savez(out / "pool.npz", inclusion=lira.inclusion, scores=lira.scores, documents=documents)
+    summary = summarise_lira(lira, documents)
     result = LiraResult(
         claimed_epsilon=math.inf if epsilon is None else epsilon,
         models=k,
-        online=summarise(lira_roc(lira, 0, online=True, documents=documents)),
-        offline=summarise(lira_roc(lira, 0, online=False, documents=documents)),
+        online=summary.online,
+        offline=summary.offline,
+        online_minus_offline=summary.online_minus_offline,
     )
     write_json(out / "result.json", result)
     return result
