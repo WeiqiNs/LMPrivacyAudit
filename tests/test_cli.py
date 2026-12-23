@@ -29,7 +29,7 @@ def test_tiny_run_writes_results_that_report_and_plots_read(tmp_path, capsys, mo
             "--n-candidates",
             "50",
             "--lira",
-            "2",
+            "3",
             "--lira-epsilons",
             "inf",
         ]

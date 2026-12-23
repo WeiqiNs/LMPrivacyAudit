@@ -53,9 +53,8 @@ the one-run audit; the AUC intervals are 95% document-level bootstrap intervals.
   share one seed, so that is weak evidence; several splits and seeds would settle it.
 - **The fixed-batch bug is not detected.** The summed-gradient statistic sees the same signal under shuffling as
   under Poisson sampling; catching it needs a dedicated audit (Chua et al. 2024).
-- LiRA with 8 models: at ε = ∞, AUC 0.945 (offline, TPR@1% FPR 0.27 [0.22, 0.35]) and 0.947 (online, TPR@1% FPR
-  0.06 [0.00, 0.21]; unreliable, because about 1.6% of examples are in all 7 shadow models or in none, and the
-  fit sets their missing mean to 0). At ε = 8, AUC 0.49 to 0.54.
+- LiRA with 8 models: at ε = ∞, AUC 0.950 (offline, TPR@1% FPR 0.27 [0.22, 0.35]) and 0.963 (online, TPR@1% FPR
+  0.38 [0.29, 0.48]). At ε = 8, AUC 0.49 to 0.53. Examples that no shadow model can score (up to 1.7%) are left out.
 - Exposure of a secret inserted r times without DP: 5.1 bits at r = 1, and the 13.3-bit maximum (rank 1 of 10,000
   candidates) at r = 4 and 16. Greedy decoding extracts it only at r = 16.
 
@@ -65,6 +64,8 @@ the one-run audit; the AUC intervals are 95% document-level bootstrap intervals.
   especially black-box ones, and the bound is capped by the number of canaries and guesses.
 - The accountant's epsilon is not the privacy of a document, a user or a repeated secret: those are groups of
   records, protected only at the group level.
+- The source republishes articles: 20% of non-member chunks match a member chunk, distorting every
+  membership result above.
 - Hyperparameter search leaks too and is not accounted for.
 - Only LoRA fine-tuning of a 160M model is covered: no full-parameter DP and no larger models.
 - The multi-run audit of Jagielski et al. (2020) is not implemented, and LiRA uses one pool, not several seeds.
@@ -100,8 +101,7 @@ membership benchmarks split members and non-members by time or by source. A blin
 model can then tell the two sets apart from the distribution shift alone, and the reported attack success is not
 privacy leakage (Duan et al. 2024; Das et al., "Blind Baselines Beat Membership Inference Attacks for Foundation
 Models"; Meeus et al., SoK on membership inference for LLMs). Splitting one snapshot at random makes members and
-non-members identically distributed. Splitting by document keeps the chunks of one article on one side, so an attack
-cannot win by recognising the article. LiRA is the exception: it re-splits the pooled chunks for each model.
+non-members identically distributed. Splitting by document keeps the chunks of one copy of an article on one side. LiRA is the exception: it re-splits the pooled chunks for each model.
 
 ## DP-SGD and accounting
 
