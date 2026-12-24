@@ -5,11 +5,11 @@
 
 Privacy auditing that catches broken DP training. Pythia-160M is fine-tuned on news articles with LoRA, with and
 without a hand-written DP-SGD. Each run is then attacked, and the attack's success gives a lower bound on the ε the
-run really provides. A bound above the claimed ε proves the implementation is broken.
+run really provides. A bound above the claimed ε strongly suggests a broken implementation.
 
 ## Results
 
-The audit catches three of four planted DP bugs in every one of five seeds, and never flags correct code.
+The audit catches three of four planted DP bugs in all five seeds, and flags none of 20 correct DP runs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="figures/hero-dark.svg">
@@ -28,18 +28,18 @@ The audit catches three of four planted DP bugs in every one of five seeds, and 
 | bug: no clipping | 1 | **2.08** | 0.28 | 0.585 [0.571, 0.598] | 34.1 |
 | bug: fixed batches, Poisson accounting | 1 | 0.01 | 0.00 | 0.520 [0.506, 0.534] | 37.4 |
 
-Means over five seeds, each with its own data split, noise and canaries. Each run's ε bound holds with 95%
-confidence; AUC intervals are for the mean over seeds, and 0.5 is guessing.
+Means over five seeds, each with its own split, noise and canaries. The ε columns average each run's 95% lower
+bound; AUC intervals are for the mean, and 0.5 is guessing.
 
 - **Without DP the model leaks heavily.** The attack finds 25% of members at 1% false positives, and an 8-digit
   secret seen 16 times is extracted in all five seeds.
-- **DP removes most of the leak, not all.** A small one remains at every ε, which DP permits: it bounds leakage, and
-  only per chunk, while an article spans several.
+- **DP removes most of the leak, not all.** A small one remains at every ε, which DP permits. Swapping
+  the halves rules out lucky splits: the corrected AUC at ε = 1 is 0.518 [0.517, 0.519].
 - **The fixed-batch bug goes undetected.** This audit sees the same signal under fixed and Poisson batches.
 - **The black-box audit misses every bug.** It sees only the final model, not each noisy gradient.
-- **LiRA, a stronger attack using 16 models, identifies nearly every member without DP** (AUC above 0.999). At ε = 8 it
-  drops to 0.546 [0.542, 0.551] offline and 0.511 [0.506, 0.517] online. It splits by chunk, not by article, so these
-  numbers are not comparable with the table.
+- **LiRA with 16 models identifies nearly every member without DP** (AUC above 0.999). At ε = 8 it
+  drops to 0.546 [0.542, 0.551] offline and 0.511 [0.506, 0.517] online, where the fits are mostly noise. It splits by
+  chunk, so do not compare it with the table.
 
 ## How it works
 
@@ -47,7 +47,7 @@ confidence; AUC intervals are for the mean over seeds, and 0.5 is guessing.
 - **LiRA** trains many models on random halves of the data and learns, per chunk, how its loss looks when it was
   trained on and when it was not. *Offline* uses only the second.
 - **Canary audits** plant 1,000 records, each included by a coin flip, and guess the coins after training. Under ε-DP
-  each guess is right with probability at most e^ε / (1 + e^ε), so too many right guesses disprove the claim. The
+  each guess is right with probability at most e^ε / (1 + e^ε), so too many right guesses contradict the claim. The
   black-box audit plants news chunks; the white-box audit plants gradients and reads every noisy gradient released.
 
 | | |
@@ -75,7 +75,7 @@ uv run lmaudit report runs/pythia
 uv run python scripts/plots.py runs/pythia --out figures
 ```
 
-The full run takes about 1.5 hours on an RTX 5080.
+Takes about 1.5 hours on an RTX 5080.
 
 ## Limits
 
