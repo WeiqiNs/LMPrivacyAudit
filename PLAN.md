@@ -1,5 +1,9 @@
 # Plan: LMPrivacyAudit
 
+> Historical: the plan this project was built from. Some of it changed in the building (Dirac gradient canaries
+> scored on the released gradient, the paper's binomial bound instead of Clopper-Pearson, different figures, and a
+> fixed-batch bug the white-box audit does not catch); the README and THREAT_MODEL.md describe what exists.
+
 Goal: privacy auditing that catches broken DP implementations. Fine-tune a small LM with LoRA, show that it leaks
 its training data (membership inference, canary exposure), implement DP-SGD by hand, and audit it with one-run
 canary audits in a black-box and a white-box version. The audits must also flag deliberately planted DP bugs. The

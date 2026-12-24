@@ -133,6 +133,8 @@ def finetune(
         population = n_records if population is None else population
         if population < n_records:
             raise ValueError(f"population {population} is smaller than the {n_records} records trained on")
+        if cfg.batch_size > population:
+            raise ValueError(f"batch size {cfg.batch_size} exceeds the population {population}: q would exceed 1")
         q = cfg.batch_size / population
         steps = round(cfg.epochs / q)
         sigma = calibrate_noise(epsilon=cfg.epsilon, delta=cfg.delta, sample_rate=q, steps=steps)
@@ -174,7 +176,7 @@ def _train_plain(
 def _batches(n: int, q: float, cfg: TrainConfig, gen: torch.Generator) -> Iterator[torch.Tensor]:
     match cfg.bug:
         case FixedBatchAccountedAsPoisson():
-            size = round(q * n)
+            size = max(1, round(q * n))
             while True:
                 yield from torch.randperm(n, generator=gen).split(size)
         case None | NoClip() | NoiseScaledByRealisedBatch() | NoiseTooSmall():

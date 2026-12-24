@@ -10,7 +10,8 @@ from opacus import GradSampleModule
 from scipy.optimize import brentq
 from scipy.stats import binom, chisquare, norm
 
-from lmaudit.bugs import FixedBatchAccountedAsPoisson
+from lmaudit import train as train_module
+from lmaudit.bugs import FixedBatchAccountedAsPoisson, NoiseScaledByRealisedBatch, NoiseTooSmall
 from lmaudit.canaries import gradient_canaries, make_canaries
 from lmaudit.dp import Accountant, DiracBatch, dp_sgd_step, per_sample_grads, poisson_batches
 from lmaudit.train import TINY_MODEL, TrainConfig, _batches, finetune, load_lora, lora_params
@@ -119,9 +120,14 @@ def test_an_empty_batch_releases_pure_noise(model):
     assert abs(flat.std().item() - sigma * clip / expected) < 0.005
 
 
-def test_poisson_batch_sizes_are_binomial():
+@pytest.mark.parametrize(
+    "sampler",
+    [poisson_batches, lambda n, q, gen: _batches(n, q, CPU, gen)],
+    ids=["poisson_batches", "the batches a correct run trains on"],
+)
+def test_poisson_batch_sizes_are_binomial(sampler):
     gen = torch.Generator().manual_seed(0)
-    sizes = [len(b) for _, b in zip(range(4000), poisson_batches(20, 0.1, gen), strict=False)]
+    sizes = [len(b) for _, b in zip(range(4000), sampler(20, 0.1, gen), strict=False)]
     observed = torch.bincount(torch.tensor(sizes), minlength=21).numpy()
     expected = binom.pmf(range(21), 20, 0.1) * len(sizes)
     # Pool the sparse tail (>= 6) into one cell so the chi-square approximation holds.
@@ -148,7 +154,16 @@ def test_prv_matches_the_exact_gaussian_mechanism_and_rdp_is_looser():
     assert rdp > prv
 
 
-def test_finetune_calibrates_noise_to_the_target_epsilon():
+def test_finetune_calibrates_noise_to_the_target_epsilon(monkeypatch):
+    # Spy on the mechanism itself, so the test ties what ran to what the accountant was told.
+    realised: list[int] = []
+    step = dp_sgd_step
+
+    def spy(model, params, batch, **kwargs):
+        realised.append(batch.shape[0])
+        return step(model, params, batch, **kwargs)
+
+    monkeypatch.setattr(train_module, "dp_sgd_step", spy)
     train = torch.randint(0, 1000, (40, 12), generator=torch.Generator().manual_seed(2))
     cfg = TrainConfig(
         model_name=TINY_MODEL,
@@ -165,6 +180,9 @@ def test_finetune_calibrates_noise_to_the_target_epsilon():
         model, record = trained.model, trained.record
         assert (Path(out) / "run.json").exists()
     assert record.steps == 10 and record.sample_rate == 0.2
+    # The mechanism ran exactly the accounted steps, sampling at the accounted rate (mean q N = 8, sd about 0.8).
+    assert len(realised) == record.steps
+    assert abs(sum(realised) / len(realised) - 8) < 3
     assert record.noise_multiplier > 0
     assert abs(record.epsilon_prv - 2.0) < 0.05
     assert record.epsilon_rdp > record.epsilon_prv
@@ -221,3 +239,40 @@ def test_fixed_batches_cover_every_record_once_per_epoch():
     assert all(len(b) == 5 for b in batches)
     for epoch in (batches[:4], batches[4:]):
         assert sorted(torch.cat(epoch).tolist()) == list(range(20))
+
+
+@pytest.mark.parametrize(("bug", "shrink"), [(None, False), (NoiseScaledByRealisedBatch(), True)])
+def test_noise_does_not_depend_on_the_realised_batch_unless_that_bug_is_planted(model, batch, bug, shrink):
+    # A clip norm of ~0 makes every record's contribution negligible, so the release is the noise alone.
+    sigma, clip, expected = 2.0, 1e-9, 8.0
+    out = dp_sgd_step(
+        model,
+        lora_params(model),
+        batch,
+        clip_norm=clip,
+        noise_multiplier=sigma * 1e9,  # noise std sigma * clip_norm = 2.0
+        expected_batch_size=expected,
+        generator=torch.Generator().manual_seed(0),
+        bug=bug,
+    )
+    flat = torch.cat([g.flatten() for g in out.values()])
+    want = sigma / expected / (batch.shape[0] if shrink else 1)
+    assert abs(flat.std().item() / want - 1) < 0.05
+
+
+def test_only_lora_adapters_are_trained():
+    names = list(lora_params(load_lora(CPU)))
+    assert names and all("lora_A" in name or "lora_B" in name for name in names)
+
+
+@pytest.mark.parametrize("factor", [-0.5, 1.0, 2.0])
+def test_noise_too_small_refuses_factors_that_do_not_shrink_the_noise(factor):
+    with pytest.raises(ValueError, match="factor"):
+        NoiseTooSmall(factor)
+
+
+def test_a_batch_larger_than_the_population_is_refused():
+    train = torch.randint(0, 1000, (4, 12), generator=torch.Generator().manual_seed(2))
+    cfg = replace(CPU, epsilon=2.0, batch_size=8)
+    with tempfile.TemporaryDirectory() as out, pytest.raises(ValueError, match="exceeds the population"):
+        _ = finetune(cfg, train, Path(out))

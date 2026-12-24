@@ -1,10 +1,11 @@
 """ROC curves for membership scores (higher score = more likely a member), with bootstrap confidence intervals."""
 
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.stats import rankdata  # pyright: ignore[reportMissingTypeStubs]  scipy ships no stubs
+from scipy.stats import rankdata, t  # pyright: ignore[reportMissingTypeStubs]  scipy ships no stubs
 
 
 @dataclass(frozen=True, slots=True)
@@ -12,6 +13,22 @@ class Interval:
     point: float
     low: float
     high: float
+
+
+def percentile_interval(point: float, draws: Sequence[float] | np.ndarray, level: float = 0.95) -> Interval:
+    tail = (1 - level) / 2 * 100
+    low, high = np.percentile(draws, [tail, 100 - tail])
+    return Interval(point, float(low), float(high))
+
+
+def mean_interval(values: Sequence[float], level: float = 0.95) -> Interval:
+    """Mean of independent runs with its Student t interval, which needs at least two runs (NaN bounds for one)."""
+    x = np.asarray(values, dtype=np.float64)
+    mean = float(x.mean())
+    if x.size < 2:
+        return Interval(mean, math.nan, math.nan)
+    half = float(t.ppf((1 + level) / 2, x.size - 1) * x.std(ddof=1) / math.sqrt(x.size))
+    return Interval(mean, mean - half, mean + half)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +58,14 @@ class Roc:
     def tpr_at_ci(self, fpr: float) -> Interval:
         return self._bootstrap(lambda a, b: _tpr_at(a, b, fpr))
 
+    def resampled(self, copies: np.ndarray) -> "Roc":
+        """The ROC with document d's scores repeated `copies[d]` times."""
+        if self.groups_in is None or self.groups_out is None:
+            raise ValueError("resampling documents needs each score's document")
+        return roc(
+            np.repeat(self.scores_in, copies[self.groups_in]), np.repeat(self.scores_out, copies[self.groups_out])
+        )
+
     def _bootstrap(self, stat: Callable[[np.ndarray, np.ndarray], float]) -> Interval:
         """Percentile bootstrap: resamples documents when groups are given, otherwise members and non-members
         separately, score by score."""
@@ -60,9 +85,7 @@ class Roc:
                 scores_out = np.repeat(self.scores_out, copies[doc_out])
                 if scores_in.size and scores_out.size:  # a draw with no member or no non-member has no ROC
                     draws.append(stat(scores_in, scores_out))
-        tail = (1 - self.level) / 2 * 100
-        low, high = np.percentile(draws, [tail, 100 - tail])
-        return Interval(stat(self.scores_in, self.scores_out), float(low), float(high))
+        return percentile_interval(stat(self.scores_in, self.scores_out), draws, self.level)
 
 
 def roc(
@@ -74,6 +97,8 @@ def roc(
 ) -> Roc:
     scores_in = np.asarray(scores_in, dtype=np.float64)
     scores_out = np.asarray(scores_out, dtype=np.float64)
+    if not scores_in.size or not scores_out.size:
+        raise ValueError(f"a ROC needs members and non-members, got {scores_in.size} and {scores_out.size}")
     thresholds = np.unique(np.concatenate([scores_in, scores_out]))
     # Counts of scores >= each ascending threshold, reversed so the curve runs from (0, 0) to (1, 1).
     tp = scores_in.size - np.searchsorted(np.sort(scores_in), thresholds, side="left")

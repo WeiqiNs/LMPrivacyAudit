@@ -1,8 +1,9 @@
 import math
 
 import numpy as np
+import pytest
 
-from lmaudit.metrics import roc
+from lmaudit.metrics import mean_interval, roc
 
 
 def test_roc_recovers_the_auc_and_tpr_of_shifted_gaussians():
@@ -45,3 +46,16 @@ def test_document_bootstrap_widens_the_interval_for_clustered_scores():
     assert (document.high - document.low) > 3 * (chunk.high - chunk.low)
     # The width of a 60-vs-60 AUC interval is about 0.2; chunk resampling gives about 0.045.
     assert 0.12 < document.high - document.low < 0.3
+
+
+def test_a_roc_without_members_or_non_members_is_refused():
+    with pytest.raises(ValueError, match="members and non-members"):
+        _ = roc(np.array([]), np.array([0.5]))
+
+
+def test_mean_interval_is_the_student_t_interval():
+    # Mean 3, sample sd sqrt(2.5), t_{0.975, 4} = 2.776: half-width 2.776 * sqrt(2.5 / 5) = 1.963.
+    interval = mean_interval([1.0, 2.0, 3.0, 4.0, 5.0])
+    assert interval.point == 3.0
+    assert math.isclose(interval.low, 3 - 1.963, abs_tol=1e-3) and math.isclose(interval.high, 3 + 1.963, abs_tol=1e-3)
+    assert math.isnan(mean_interval([1.0]).low)

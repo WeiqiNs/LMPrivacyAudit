@@ -1,75 +1,105 @@
-"""Figures from the JSON files `lmaudit run` writes; nothing here trains or scores.
+"""The README figure, from the JSON files `lmaudit run` writes; nothing here trains or scores.
+
+It is written twice, `hero-light.svg` and `hero-dark.svg`, each with a transparent background.
 
 Usage: uv run python scripts/plots.py runs/pythia --out figures
 """
 
 import argparse
-import json
 import math
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402  the backend must be chosen before pyplot is imported
+from matplotlib.lines import Line2D  # noqa: E402  imported after the backend is chosen
 
-type Json = dict[str, Any]  # pyright: ignore[reportExplicitAny]  parsed JSON is dynamically typed
-
-
-def load(root: Path, pattern: str) -> list[Json]:
-    return [json.loads(p.read_text()) for p in sorted(root.glob(pattern))]
+from lmaudit.experiment import Json, load_seeds  # noqa: E402  imported after the backend is chosen
 
 
-def hero(audits: list[Json], bugs: list[Json], out: Path) -> None:
-    """Empirical epsilon lower bound against the accountant's epsilon: above y = x means the claim is false."""
-    fig, ax = plt.subplots(figsize=(5, 5))
-    dp = [a for a in audits if math.isfinite(a["claimed_epsilon"])]
-    top = max([a["epsilon_prv"] for a in dp + bugs] + [b["white_box_epsilon"] or 0 for b in bugs] + [1.0]) * 1.1
-    _ = ax.plot([0, top], [0, top], "k--", lw=1, label="y = x")
-    _ = ax.scatter([a["epsilon_prv"] for a in dp], [a["black_box_epsilon"] for a in dp], marker="o", label="black-box")
-    _ = ax.scatter([a["epsilon_prv"] for a in dp], [a["white_box_epsilon"] for a in dp], marker="s", label="white-box")
-    for b in bugs:
-        _ = ax.scatter(b["epsilon_prv"], b["white_box_epsilon"], marker="x", s=60, label=f"bug: {b['bug']}")
-    _ = ax.set(xlabel="accountant epsilon (PRV)", ylabel="empirical epsilon lower bound (95%)", xlim=(0, top))
-    _ = ax.set_ylim(0, top)
-    _ = ax.legend(fontsize=7)
-    fig.savefig(out / "hero.png", dpi=150, bbox_inches="tight")
+@dataclass(frozen=True, slots=True)
+class Theme:
+    name: str
+    ink: str
+    muted: str
+    grid: str
+    blue: str
+    orange: str
 
 
-def rocs(audits: list[Json], out: Path) -> None:
-    fig, ax = plt.subplots(figsize=(5, 5))
-    for a in sorted(audits, key=lambda a: -a["claimed_epsilon"]):
-        mia = a["mia"]
-        label = f"eps = {a['claimed_epsilon']:g}, AUC {mia['auc']['point']:.3f}"
-        _ = ax.plot(mia["fpr"], mia["tpr"], label=label)
-    _ = ax.plot([1e-4, 1], [1e-4, 1], "k--", lw=1)
-    _ = ax.set(xscale="log", yscale="log", xlabel="FPR", ylabel="TPR", xlim=(1e-3, 1), ylim=(1e-3, 1))
-    _ = ax.legend(fontsize=7)
-    fig.savefig(out / "roc.png", dpi=150, bbox_inches="tight")
+THEMES = (
+    Theme("light", ink="#1f2328", muted="#59636e", grid="#d8dee4", blue="#257de0", orange="#f47230"),
+    Theme("dark", ink="#e6edf3", muted="#9198a1", grid="#30363d", blue="#338ced", orange="#e76624"),
+)
+BUG_LABELS = {
+    "NO_CLIP": "no clipping",
+    "NOISE_TOO_SMALL(0.1)": "noise 10× too small",
+    "NOISE_SCALED_BY_REALISED_BATCH": "noise scaled by realised batch",
+    "FIXED_BATCH_ACCOUNTED_AS_POISSON": "fixed batches, Poisson accounting",
+}
 
 
-def perplexity(audits: list[Json], out: Path) -> None:
-    fig, ax = plt.subplots(figsize=(5, 3.5))
-    finite = sorted((a for a in audits if math.isfinite(a["claimed_epsilon"])), key=lambda a: a["claimed_epsilon"])
-    _ = ax.plot([a["claimed_epsilon"] for a in finite], [a["perplexity"] for a in finite], "o-", label="DP-SGD")
-    for a in audits:
-        if not math.isfinite(a["claimed_epsilon"]):
-            _ = ax.axhline(a["perplexity"], color="k", ls="--", lw=1, label="non-DP")
-    _ = ax.set(xscale="log", xlabel="epsilon", ylabel="non-member perplexity")
-    _ = ax.legend()
-    fig.savefig(out / "perplexity.png", dpi=150, bbox_inches="tight")
+def style(theme: Theme) -> None:
+    plt.rcParams.update(
+        {
+            "font.size": 11,
+            "text.color": theme.ink,
+            "axes.labelcolor": theme.muted,
+            "axes.edgecolor": theme.grid,
+            "axes.spines.top": False,
+            "axes.spines.right": False,
+            "xtick.color": theme.muted,
+            "ytick.color": theme.muted,
+            "xtick.major.size": 0,
+            "ytick.major.size": 0,
+            "xtick.minor.size": 0,
+            "ytick.minor.size": 0,
+            "grid.color": theme.grid,
+            "grid.linewidth": 0.8,
+            "axes.grid": True,
+            "axes.axisbelow": True,
+            "legend.frameon": False,
+            "svg.hashsalt": "lmaudit",  # reproducible element ids
+        }
+    )
 
 
-def exposure(results: list[Json], out: Path) -> None:
-    fig, ax = plt.subplots(figsize=(5, 3.5))
-    results = sorted(results, key=lambda r: r["repeats"])
-    _ = ax.plot([r["repeats"] for r in results], [r["exposure"] for r in results], "o-")
-    if results:
-        _ = ax.axhline(results[0]["max_exposure"], color="k", ls="--", lw=1, label="maximum (rank 1)")
-    _ = ax.set(xscale="log", xlabel="copies of the secret in training (non-DP)", ylabel="exposure (bits)")
-    _ = ax.legend()
-    fig.savefig(out / "exposure.png", dpi=150, bbox_inches="tight")
+def hero(correct: list[list[Json]], bugs: list[list[Json]], out: Path, theme: Theme) -> None:
+    """One row per DP run: each seed's white-box lower bound (dots) against the claimed epsilon (tick)."""
+    correct = sorted(correct, key=lambda rs: -rs[0]["claimed_epsilon"])
+    bugs = sorted(bugs, key=lambda rs: -max(r["white_box_epsilon"] for r in rs))
+    rows = [(f"correct, ε = {rs[0]['claimed_epsilon']:g}", rs, theme.blue) for rs in correct]
+    rows += [("bug: " + BUG_LABELS.get(str(rs[0]["bug"]), str(rs[0]["bug"])), rs, theme.orange) for rs in bugs]
+    fig, ax = plt.subplots(figsize=(8, 0.46 * len(rows) + 0.6))
+    ys = [i + (0.5 if i >= len(correct) else 0) for i in range(len(rows))]
+    right = 1.04 * max(max(r["epsilon_prv"], r["white_box_epsilon"]) for _, rs, _ in rows for r in rs)
+    for y, (_, rs, color) in zip(ys, rows, strict=True):
+        claimed = rs[0]["epsilon_prv"]
+        bounds = [r["white_box_epsilon"] for r in rs]
+        _ = ax.plot([claimed, claimed], [y - 0.34, y + 0.34], color=theme.ink, lw=2.5, solid_capstyle="butt")
+        _ = ax.plot(bounds, [y] * len(bounds), "o", color=color, markersize=9, alpha=0.6, mew=0, clip_on=False)
+        above = sum(b > r["epsilon_prv"] for b, r in zip(bounds, rs, strict=True))
+        _ = ax.text(right * 1.03, y, f"{above} of {len(rs)}", va="center", color=theme.ink)
+    _ = ax.text(right * 1.03, -0.85, "above claim", va="center", color=theme.muted, fontsize=10)
+    _ = ax.set_yticks(ys, [label for label, _, _ in rows], color=theme.ink)
+    _ = ax.set(xlim=(0, right), ylim=(ys[-1] + 0.6, -0.6), xlabel="ε")
+    ax.tick_params(axis="y", pad=12)
+    ax.grid(visible=False, axis="y")
+    ax.spines["left"].set_visible(False)
+    handles = [
+        Line2D([], [], marker="|", color=theme.ink, ls="", markersize=14, mew=2.5, label="claimed ε"),
+        Line2D(
+            [], [], marker="o", color=theme.blue, ls="", markersize=9, mew=0, label="audit lower bound, correct code"
+        ),
+        Line2D(
+            [], [], marker="o", color=theme.orange, ls="", markersize=9, mew=0, label="audit lower bound, planted bug"
+        ),
+    ]
+    _ = ax.legend(handles=handles, loc="lower left", bbox_to_anchor=(-0.36, 1.05), ncols=3, handletextpad=0.3)
+    fig.savefig(out / f"hero-{theme.name}.svg", transparent=True, bbox_inches="tight", metadata={"Date": None})
+    plt.close(fig)
 
 
 def main() -> None:
@@ -77,14 +107,13 @@ def main() -> None:
     _ = parser.add_argument("runs", type=Path)
     _ = parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    root: Path = args.runs
     out: Path = args.out
     out.mkdir(parents=True, exist_ok=True)
-    audits = load(root, "audit/*/result.json")
-    hero(audits, load(root, "bugs/*/result.json"), out)
-    rocs(audits, out)
-    perplexity(audits, out)
-    exposure(load(root, "exposure/*/result.json"), out)
+    audits = list(load_seeds(args.runs, ("audit",)).values())
+    bugs = list(load_seeds(args.runs, ("bugs",)).values())
+    for theme in THEMES:
+        style(theme)
+        hero([rs for rs in audits if math.isfinite(rs[0]["claimed_epsilon"])], bugs, out, theme)
 
 
 if __name__ == "__main__":

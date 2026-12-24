@@ -51,6 +51,10 @@ def one_run_audit(
 ) -> float:
     """Empirical epsilon lower bound from canary scores (higher = more likely included)."""
     m = scores.size
+    if included.dtype != np.bool_ or included.shape != scores.shape:
+        raise ValueError("`included` must be a boolean array shaped like `scores`")
+    if not 0 < confidence < 1 or not 0 <= delta <= 1:
+        raise ValueError(f"need 0 < confidence < 1 and 0 <= delta <= 1, got {confidence} and {delta}")
     if k_pos + k_neg > m:
         raise ValueError(f"k_pos + k_neg = {k_pos + k_neg} guesses exceed the {m} canaries")
     order = np.argsort(scores, kind="stable")
